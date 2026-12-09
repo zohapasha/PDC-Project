@@ -189,6 +189,10 @@ if __name__ == "__main__":
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
     parser.add_argument("--e1_scenes", default="scene_061,scene_062,scene_063,scene_064")
     parser.add_argument("--e1_sites", type=int, default=2)
+    parser.add_argument("--extra_experiments", default="",
+                        help="more experiments per E1 scene on its test stream, e.g. e11,e12 "
+                             "(tree structure; concurrent delivery). Results are collected in "
+                             "results/real_nvidia_<id>.csv")
     parser.add_argument("--margins", default="",
                         help="walking-time margin check (revision plan 10.4), e.g. "
                              "0,0.05,0.1,0.2,0.3: per E1 scene, re-estimate the topology with "
@@ -242,7 +246,8 @@ if __name__ == "__main__":
             f"median walking time {split_summary['D_finite_median_s']:.1f} s")
         save_profile()
         engine_overrides = frozen_engine_config(split_summary)
-        for experiment_id in ("e1", "e5"):
+        extra_experiments = [name for name in args.extra_experiments.split(",") if name]
+        for experiment_id in ["e1", "e5"] + extra_experiments:
             name = f"real_nvidia_{experiment_id}_{scene}"
             run_config(write_config(name, {"experiment": experiment_id,
                                            "stream": split_summary["test_path"],
@@ -343,6 +348,9 @@ if __name__ == "__main__":
     e1_results = concat_csvs("results/real_nvidia_e1_scene_*.csv", "results/real_nvidia_e1.csv")
     concat_csvs("results/real_nvidia_e5_scene_*.csv", "results/real_nvidia_e5.csv")
     concat_csvs("results/real_nvidia_margin_scene_*.csv", "results/real_nvidia_margin.csv")
+    for experiment_id in [name for name in args.extra_experiments.split(",") if name]:
+        concat_csvs(f"results/real_nvidia_{experiment_id}_scene_*.csv",
+                    f"results/real_nvidia_{experiment_id}.csv")
     if e1_results is not None:
         write_e1_table(e1_results, "results/tables/real_nvidia_e1.md")
     log("pipeline finished")

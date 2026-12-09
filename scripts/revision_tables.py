@@ -457,8 +457,8 @@ def efficiency():
         return
     table = pd.read_csv(path)
     lines = ["# Sequential vs parallel, throughput with repetitions, hub CPU profile (plan 6.2, 9.1–9.5, E16)", "",
-             "Medium campus, strong scaling (the campus is fixed; only the number of sites "
-             "changes). T1 = one central instance in one process. Tseq = the method's work in "
+             "E4's strong-scaling campus (8 buildings × 4 cameras, 2,000 people, 30 min; fixed, "
+             "only the number of sites changes). T1 = one central instance in one process. Tseq = the method's work in "
              "one process, in stream order (for ours: VCSync-SEQ, all sites and the hub; for "
              "CEN-MT: the hub and every shard). Tpar = multi-process at max speed, processes "
              "pinned to cores, mean ± 95% t interval over repetitions. Throughput warm = "

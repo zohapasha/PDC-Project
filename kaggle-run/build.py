@@ -2,6 +2,7 @@ r"""Build a self-contained Kaggle script kernel from the current working tree.
 
     python kaggle-run/build.py smoke        # E1+E5 on 1 scene, E4 on a 2-scene campus (~25 min)
     python kaggle-run/build.py full         # E1+E5 on 10 scenes, E4 on an 8-scene campus (~4-5 h)
+    python kaggle-run/build.py revision     # 10 scenes: E1/E5 + E11 + E12 + margin sweep
     kaggle kernels push -p kaggle-run/smoke
     kaggle kernels status <user>/argus-nvidia-mtmc-smoke
     PYTHONUTF8=1 kaggle kernels output <user>/argus-nvidia-mtmc-smoke -p kaggle-run/output/smoke         --file-pattern "(results/|\.log$)"     # results + log only, not the cached features
@@ -32,6 +33,11 @@ PIPELINE_ARGS_OF_MODE = {
     "e4": "--split test --e1_scenes '' --e4_only --e4_scenes " +
           ",".join(f"scene_{i:03d}" for i in range(71, 79)) +
           " --e4_sites 1,2,4 --e4_seeds 0-2 --e4_speed 20 --blas_threads 1",
+    # revision plan: per scene E1/E5 plus tree structure (E11), concurrent delivery (E12)
+    # and the walking-time margin sweep; overlap closure counts go to the profile JSON.
+    # Reuses the features cached by "full" when its output is attached.
+    "revision": "--split test --e1_scenes " + ",".join(f"scene_{i:03d}" for i in range(61, 71)) +
+                " --e4_scenes '' --extra_experiments e11,e12 --margins 0,0.05,0.1,0.2,0.3",
     # campus part of "full" only (its per-scene E1/E5 part already ran)
     "campus": "--split test --e1_scenes '' --e4_scenes " +
               ",".join(f"scene_{i:03d}" for i in range(71, 79)) +
@@ -40,7 +46,8 @@ PIPELINE_ARGS_OF_MODE = {
 
 
 # per-mode kernel settings: GPU, and earlier kernels whose output holds cached features
-KERNEL_SETTINGS_OF_MODE = {"e4": {"gpu": False, "cache_from": ["argus-nvidia-mtmc-campus"]}}
+KERNEL_SETTINGS_OF_MODE = {"e4": {"gpu": False, "cache_from": ["argus-nvidia-mtmc-campus"]},
+                           "revision": {"gpu": True, "cache_from": ["argus-nvidia-mtmc"]}}
 
 
 def git(*git_args):

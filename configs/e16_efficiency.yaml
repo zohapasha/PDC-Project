@@ -2,7 +2,7 @@
 # pinning and warm-up, hub CPU by category; ours vs B5 vs CEN-MT (revision plan 6.2, 9.1-9.5)
 experiment: e16
 preset: medium
-gen: {p_revise: 0.1}
+gen: {n_buildings: 8, cams_per_building: 4, n_people: 2000, duration: 1800.0, p_revise: 0.1}   # as E4 strong
 sites: [1, 2, 4, 8]
 methods: [two_level, central, central_mt]
 reps: 10
