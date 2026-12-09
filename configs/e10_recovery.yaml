@@ -1,0 +1,6 @@
+# on-demand cross-site recovery vs the border-radius lever (normal re-ID)
+experiment: e10
+preset: medium
+gen: {p_revise: 0.1}
+radii: [0, 10, 20, 30, 45]
+recovery_radii: [0]

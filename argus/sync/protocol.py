@@ -9,6 +9,17 @@ Two-level (ours): sites send identity *changes*, never full state.
 Hub -> site:
   SplitRequest    [10, tracklet_a, tracklet_b]                     hub rejected a site match
 
+On-demand recovery (optional, recovery mode "on-demand"; see recovery.py):
+  RecoveryRequest [11, request_id, tracklet_id]                    hub -> owning site: send X
+  RecoveryQuery   [12, request_id, tracklet_id, camera_id, start, end, version, vector]
+                                                                   owning site -> hub (X's vector)
+  RecoveryForward [14, request_id, tracklet_id, camera_id, start, end, version, vector, watermark]
+                                                                   hub -> each eligible other site
+  RecoveryReply   [13, request_id, site_id, status, [[tracklet_id, score, version], ...],
+                   n_examined, n_eligible, n_scored, truncated]    site -> hub
+  Interior vectors never leave their site: the target site scores X against its own
+  retained tracklets and returns ids and scores only.
+
 Ownership option (b) (default): the hub embeds site tree matches with their real scores
 and resolves conflicts exactly like a single instance. When the hub cuts or rejects a
 site-owned match whose endpoints end up in different hub persons, it sends SplitRequest;
@@ -39,13 +50,21 @@ MSG_FULL_REVISE = 7
 MSG_SITE_TABLE = 8
 MSG_END = 9
 MSG_SPLIT_REQUEST = 10
+MSG_RECOVERY_REQUEST = 11
+MSG_RECOVERY_QUERY = 12
+MSG_RECOVERY_REPLY = 13
+MSG_RECOVERY_FORWARD = 14
+RECOVERY_MESSAGE_TYPES = (MSG_RECOVERY_REQUEST, MSG_RECOVERY_QUERY, MSG_RECOVERY_REPLY,
+                          MSG_RECOVERY_FORWARD)
 
 # Names used in byte/message-count reports (result columns are "bytes_<name>")
 MESSAGE_TYPE_NAMES = {
     MSG_TRACKLET_RECORD: "TrackletRecord", MSG_BORDER_TRACKLET: "BorderTracklet",
     MSG_BORDER_REVISE: "BorderRevise", MSG_EDGE_ADD: "EdgeAdd", MSG_EDGE_DELETE: "EdgeDel",
     MSG_FULL_TRACKLET: "FullTracklet", MSG_FULL_REVISE: "FullRevise",
-    MSG_SITE_TABLE: "SiteTable", MSG_END: "End", MSG_SPLIT_REQUEST: "SplitRequest"}
+    MSG_SITE_TABLE: "SiteTable", MSG_END: "End", MSG_SPLIT_REQUEST: "SplitRequest",
+    MSG_RECOVERY_REQUEST: "RecoveryRequest", MSG_RECOVERY_QUERY: "RecoveryQuery",
+    MSG_RECOVERY_REPLY: "RecoveryReply", MSG_RECOVERY_FORWARD: "RecoveryForward"}
 
 
 def pack(message) -> bytes:

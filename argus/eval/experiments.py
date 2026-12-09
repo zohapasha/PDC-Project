@@ -1,4 +1,4 @@
-"""Experiments E1-E9. Each function takes (params, seed) and returns a list of result
+"""Experiments E1-E10. Each function takes (params, seed) and returns a list of result
 rows (dicts). The harness adds provenance and appends rows to results/<exp>.csv.
 Row keys are result-CSV column names (read by scripts/make_figures.py)."""
 from __future__ import annotations
@@ -399,5 +399,69 @@ def e9_radius(params, seed):
     return rows
 
 
+# ============================================================================ E10
+RECOVERY_VARIANTS = {   # name -> recovery settings (see argus/sync/recovery.py)
+    "rec_default": dict(mode="on-demand"),
+    "rec_low": dict(mode="on-demand", queries_per_round=2, max_queries_per_tracklet=1, top_k=1),
+    "rec_person": dict(mode="on-demand", sources="person"),
+}
+
+
+def e10_recovery(params, seed):
+    """On-demand cross-site recovery vs the border-radius lever (E9), same streams.
+    Rows: centralized; option b with recovery off at several radii; option b at radius 0
+    with recovery variants. Recovery accuracy is reported separately (rec_edge_precision:
+    accepted recovery matches joining one GT person; rec_edge_kept: still in one hub person
+    at the end)."""
+    base_stream = load_or_generate(generator_config(params, seed))
+    config = engine_config(params)
+    checker = ConstraintChecker(base_stream.topology)
+    gt_person_ids = base_stream.gt_person_ids
+    central_partition = run_single(base_stream, config)[0].engine.partition()
+    rows = [{"method": "centralized", "radius": float("nan"), "recovery": "n/a",
+             **_stream_info(base_stream), **_accuracy_metrics(central_partition, base_stream, checker),
+             "agree_centralized": 1.0,
+             "total_bytes": sum(run_centralized_hub(base_stream, config)["bytes"].values())}]
+    runs = [(radius, "off", None) for radius in params.get("radii", [0, 10, 20, 30, 45])]
+    runs += [(radius, name, RECOVERY_VARIANTS[name])
+             for radius in params.get("recovery_radii", [0])
+             for name in params.get("recovery_variants", list(RECOVERY_VARIANTS))]
+    for radius, name, recovery in runs:
+        stream = base_stream.with_topology(base_stream.topology.with_border_radius(radius))
+        run_config = dict(config, ownership="b")
+        if recovery is not None:
+            run_config["recovery"] = recovery
+        start = time.perf_counter()
+        two_level = run_two_level(stream, run_config)
+        sim_wall_s = time.perf_counter() - start
+        hub = two_level["hub"]
+        hub_partition = hub.engine.partition()
+        recovery_bytes = sum(value for key, value in two_level["bytes"].items()
+                             if key.startswith("Recovery"))
+        row = {"method": "ours_two_level_b", "radius": float(radius), "recovery": name,
+               **_stream_info(stream), "vector_cams": int(stream.topology.is_border_camera.sum()),
+               **_accuracy_metrics(hub_partition, stream, checker),
+               "agree_centralized": agreement(hub_partition, central_partition),
+               "split_requests": hub.n_split_requests,
+               "total_bytes": sum(two_level["bytes"].values()),
+               "base_bytes": sum(two_level["bytes"].values()) - recovery_bytes,
+               "recovery_bytes": recovery_bytes, "sim_wall_s": sim_wall_s,
+               **{f"bytes_{k}": v for k, v in two_level["bytes"].items()}}
+        if hub.recovery is not None:
+            stats = hub.recovery.stats
+            pairs = stats.accepted_pairs
+            correct = sum(gt_person_ids[x] == gt_person_ids[u] for x, u, _ in pairs)
+            kept = sum(hub_partition[x] == hub_partition[u] for x, u, _ in pairs)
+            row.update(stats.as_row())
+            row.update({"rec_edge_precision": correct / len(pairs) if pairs else float("nan"),
+                        "rec_edges_wrong": len(pairs) - correct,
+                        "rec_edge_kept": kept / len(pairs) if pairs else float("nan"),
+                        "rec_cache_peak": max(site.recovery.cache.peak_entries
+                                              for site in two_level["sites"])})
+        rows.append(row)
+    return rows
+
+
 EXPERIMENTS = {"e1": e1_accuracy, "e2": e2_incremental, "e3": e3_corrections, "e4": e4_scaling,
-               "e5": e5_bytes, "e6": e6_noise, "e7": e7_cross, "e8": e8_neo4j, "e9": e9_radius}
+               "e5": e5_bytes, "e6": e6_noise, "e7": e7_cross, "e8": e8_neo4j, "e9": e9_radius,
+               "e10": e10_recovery}

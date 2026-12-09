@@ -7,6 +7,8 @@ from ..common.topology import Topology
 from ..common.types import (DELTA_BELONGS_TO, DELTA_TREE_EDGE_REMOVED, EVENT_TRACKLET, INF)
 from ..core.node import IdentityNode
 from . import protocol
+from .recovery import (RecoveryScheduler, SiteRecovery, recovery_enabled,
+                       recovery_settings)
 
 
 class Site:
@@ -16,6 +18,9 @@ class Site:
         self.node = IdentityNode(topology, engine_config, match_camera_ids=camera_ids,
                                  emit_tree_deltas=True, mode=mode)
         self.is_border_camera = topology.is_border_camera
+        self.recovery = (SiteRecovery(self, topology, engine_config,
+                                      recovery_settings(engine_config))
+                         if recovery_enabled(engine_config) else None)
 
     def _drain_deltas(self, messages):
         """Turn the engine's emitted tree deltas into EdgeAdd / EdgeDel messages."""
@@ -30,6 +35,8 @@ class Site:
 
     def on_tracklet(self, tracklet_id, camera_id, start_time, end_time, vector):
         self.node.on_tracklet(tracklet_id, camera_id, start_time, end_time, vector)
+        if self.recovery is not None:
+            self.recovery.on_tracklet(tracklet_id, camera_id, start_time, end_time, vector)
         if self.is_border_camera[camera_id]:
             messages = [[protocol.MSG_BORDER_TRACKLET, tracklet_id, camera_id, start_time,
                          end_time, protocol.vector_to_bytes(vector)]]
@@ -39,6 +46,8 @@ class Site:
 
     def on_revise(self, tracklet_id, camera_id, vector):
         self.node.on_revise(tracklet_id, vector)
+        if self.recovery is not None:
+            self.recovery.on_revise(tracklet_id, vector)
         messages = self._drain_deltas([])
         if self.is_border_camera[camera_id]:
             messages.append([protocol.MSG_BORDER_REVISE, tracklet_id, protocol.vector_to_bytes(vector)])
@@ -73,6 +82,12 @@ class Hub:
         self.site_of_camera = topology.site_of_camera
         self.site_owned_matches = {}     # (min, max) tracklet pair -> owning site_id
         self.n_split_requests = 0
+        self.max_walk_time = engine_config.get("max_walk_time", 600.0)
+        self.recovery = None
+        if recovery_enabled(engine_config):
+            if self.ownership != "b":
+                raise ValueError("on-demand recovery needs ownership b (hub tree deltas)")
+            self.recovery = RecoveryScheduler(self, topology, recovery_settings(engine_config))
         if self.ownership == "b":
             self.node.is_site_owned_match = (
                 lambda tracklet_a, tracklet_b:
@@ -127,6 +142,11 @@ class Hub:
         if (new_site_match is not None and vertices[new_site_match[0]].person_id
                 != vertices[new_site_match[1]].person_id):
             rejected.append(new_site_match)
+        if self.recovery is not None:
+            # trigger from the committed state: corrections that separated two hub persons
+            for key in dict.fromkeys(rejected):
+                if vertices[key[0]].person_id != vertices[key[1]].person_id:
+                    self.recovery.on_separated(key[0], key[1])
         split_requests = []
         for key in rejected:
             site_id = self.site_owned_matches.pop(key, None)

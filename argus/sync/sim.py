@@ -12,6 +12,7 @@ from ..common.types import DELTA_BELONGS_TO, EVENT_TRACKLET, NO_PARENT
 from ..core.node import IdentityNode
 from . import protocol
 from .nodes import CentralHub, Hub, Site, forward_messages
+from .recovery import run_recovery_round
 
 
 def _iterate_events(stream):
@@ -85,40 +86,99 @@ def _operator_correction(engine, gt_person_ids, rng):
         engine.remove_match(tracklet_a, tracklet_b, block=True)
 
 
-def run_two_level(stream, engine_config: dict, topology=None, mode: str = "full",
-                  on_belongs_to=None):
+class TwoLevelRuntime:
     """N sites + hub, messages delivered immediately in stream order (deterministic).
-    Returns dict with hub, sites, bytes per message type, message counts per type."""
-    topology = topology or stream.topology
-    sites = [Site(topology, site_id, engine_config, mode=mode) for site_id in range(topology.n_sites)]
-    hub = Hub(topology, engine_config, emit_belongs_to=on_belongs_to is not None)
-    bytes_by_type = defaultdict(int)
-    count_by_type = defaultdict(int)
-    site_of_camera = topology.site_of_camera
-    for event_type, tracklet_id, camera_id, start_time, end_time, vector, event_time in \
-            _iterate_events(stream):
-        site = sites[site_of_camera[camera_id]]
+    With engine_config["recovery"]["mode"] == "on-demand", a bounded recovery subphase
+    (recovery.py) runs after the ordinary deltas of every event."""
+
+    def __init__(self, topology, engine_config: dict, mode: str = "full",
+                 emit_belongs_to: bool = False):
+        self.topology = topology
+        self.sites = [Site(topology, site_id, engine_config, mode=mode)
+                      for site_id in range(topology.n_sites)]
+        self.hub = Hub(topology, engine_config, emit_belongs_to=emit_belongs_to)
+        self.bytes_by_type = defaultdict(int)
+        self.count_by_type = defaultdict(int)
+        self.event_time = 0.0
+
+    def account(self, message):
+        self.bytes_by_type[message[0]] += len(protocol.pack(message))
+        self.count_by_type[message[0]] += 1
+
+    def deliver(self, work):
+        """Site deltas to the hub; SplitRequest replies go to the front."""
+        work = deque(work)
+        while work:
+            message = work.popleft()
+            self.account(message)
+            replies = []
+            for site_id, split_request in self.hub.handle(message):
+                self.account(split_request)
+                replies.extend(self.sites[site_id].on_split_request(split_request[1],
+                                                                    split_request[2]))
+            work.extendleft(reversed(replies))
+
+    def deliver_split_requests(self, split_requests):
+        work = []
+        for site_id, split_request in split_requests:
+            self.account(split_request)
+            work.extend(self.sites[site_id].on_split_request(split_request[1], split_request[2]))
+        self.deliver(work)
+
+    def recovery_round(self, budget=None) -> int:
+        if self.hub.recovery is None:
+            return 0
+        return run_recovery_round(self.hub, self.sites, self.event_time, self.account,
+                                  self.deliver_split_requests, budget)
+
+    def on_event(self, event_type, tracklet_id, camera_id, start_time, end_time, vector,
+                 event_time):
+        self.event_time = event_time
+        site = self.sites[self.topology.site_of_camera[camera_id]]
         if event_type == EVENT_TRACKLET:
             messages = site.on_tracklet(tracklet_id, camera_id, start_time, end_time, vector)
         else:
             messages = site.on_revise(tracklet_id, camera_id, vector)
-        work = deque(messages)
-        while work:                      # site deltas; SplitRequest replies go to the front
-            message = work.popleft()
-            bytes_by_type[message[0]] += len(protocol.pack(message))
-            count_by_type[message[0]] += 1
-            replies = []
-            for site_id, split_request in hub.handle(message):
-                bytes_by_type[split_request[0]] += len(protocol.pack(split_request))
-                count_by_type[split_request[0]] += 1
-                replies.extend(sites[site_id].on_split_request(split_request[1], split_request[2]))
-            work.extendleft(reversed(replies))
+        self.deliver(messages)
+        self.recovery_round()            # recovery subphase on the completed round
+
+    def site_correction(self, site_id, tracklet_a, tracklet_b, event_time=None):
+        """Operator deletes (and blocks) a match at a site; deltas go to the hub."""
+        if event_time is not None:
+            self.event_time = event_time
+        site = self.sites[site_id]
+        site.node.engine.remove_match(tracklet_a, tracklet_b, block=True)
+        self.deliver(site._drain_deltas([]))
+        self.recovery_round()
+
+    def finish(self):
+        """Stream ended: record the recovery backlog, then drain it round by round."""
+        if self.hub.recovery is not None:
+            self.hub.recovery.stats.deferred_at_end = len(self.hub.recovery.queue)
+            while self.recovery_round():
+                pass
+
+    def result(self):
+        return {"hub": self.hub, "sites": self.sites,
+                "bytes": _by_type_name(self.bytes_by_type),
+                "message_counts": _by_type_name(self.count_by_type)}
+
+
+def run_two_level(stream, engine_config: dict, topology=None, mode: str = "full",
+                  on_belongs_to=None):
+    """N sites + hub (TwoLevelRuntime) over a stream.
+    Returns dict with hub, sites, bytes per message type, message counts per type."""
+    runtime = TwoLevelRuntime(topology or stream.topology, engine_config, mode=mode,
+                              emit_belongs_to=on_belongs_to is not None)
+    hub = runtime.hub
+    for event in _iterate_events(stream):
+        runtime.on_event(*event)
         if on_belongs_to is not None and hub.engine.emitted_deltas:   # BelongsTo deltas for a sink
-            on_belongs_to(event_time, [delta for delta in hub.engine.emitted_deltas
-                                       if delta[0] == DELTA_BELONGS_TO])
+            on_belongs_to(event[-1], [delta for delta in hub.engine.emitted_deltas
+                                      if delta[0] == DELTA_BELONGS_TO])
             hub.engine.emitted_deltas = []
-    return {"hub": hub, "sites": sites, "bytes": _by_type_name(bytes_by_type),
-            "message_counts": _by_type_name(count_by_type)}
+    runtime.finish()
+    return runtime.result()
 
 
 def run_centralized_hub(stream, engine_config: dict, topology=None):
