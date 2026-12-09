@@ -1,7 +1,8 @@
 """Runs one experiment config over seeds and appends rows to results/<name>.csv.
 
-Timed experiments (e2, e3, e4) always run seeds serially. Accuracy/byte experiments may
-run seeds in parallel worker processes (--jobs), which does not affect their metrics.
+Timed experiments (e2, e3, e4, e13, e16) and process-spawning ones (e12, e14, e16)
+always run seeds serially. Accuracy/byte experiments may run seeds in parallel worker
+processes (--jobs), which does not affect their metrics.
 """
 from __future__ import annotations
 
@@ -15,7 +16,11 @@ import yaml
 from .experiments import EXPERIMENTS
 from .sysinfo import config_hash, system_info
 
-TIMED_EXPERIMENTS = {"e2", "e3", "e4"}
+TIMED_EXPERIMENTS = {"e2", "e3", "e4", "e13", "e16"}
+# Experiments that start their own worker processes (run_mp). Pool workers are daemonic
+# and cannot have children, and these also measure latency, so they run serially too.
+SPAWNING_EXPERIMENTS = {"e12", "e14", "e16"}
+SERIAL_EXPERIMENTS = TIMED_EXPERIMENTS | SPAWNING_EXPERIMENTS
 
 
 def _run_one_seed(task):
@@ -37,7 +42,7 @@ def run(config_path: str, seeds, jobs: int = 1, out_dir: str = "results"):
     provenance = system_info()
     params_hash = config_hash(params)
     tasks = [(experiment_id, params, seed) for seed in seeds]
-    if experiment_id in TIMED_EXPERIMENTS or jobs <= 1:
+    if experiment_id in SERIAL_EXPERIMENTS or jobs <= 1:
         results = []
         for task in tasks:
             results.append(_run_one_seed(task))

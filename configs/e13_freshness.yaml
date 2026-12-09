@@ -1,0 +1,7 @@
+# FR-T and NC vs ours: latency, CPU per stream-second, staleness, accuracy (revision plan 6.1, 6.3)
+experiment: e13
+preset: medium
+gen: {p_revise: 0.1}
+periods: [1, 5, 30, 60]
+cost_grid_s: 60
+n_queries: 20

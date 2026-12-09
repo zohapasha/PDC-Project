@@ -1,0 +1,11 @@
+# VCSync-SEQ vs parallel; T1/Tseq/Tpar, comparisons per event, throughput with reps,
+# pinning and warm-up, hub CPU by category; ours vs B5 vs CEN-MT (revision plan 6.2, 9.1-9.5)
+experiment: e16
+preset: medium
+gen: {p_revise: 0.1}
+sites: [1, 2, 4, 8]
+methods: [two_level, central, central_mt]
+reps: 10
+pin_cores: true
+warmup: 0.1
+blas_threads: 1

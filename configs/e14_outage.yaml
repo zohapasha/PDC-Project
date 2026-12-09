@@ -1,0 +1,8 @@
+# hub crash/restart under load, reliable channels + snapshots (revision plan 8.2-8.4)
+experiment: e14
+preset: medium
+gen: {p_revise: 0.1}
+speed: 50
+crash_at: 0.4
+outage: 5.0
+snapshot_every: 5.0

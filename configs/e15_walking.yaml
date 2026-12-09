@@ -1,0 +1,6 @@
+# faster walkers vs walking-time margin (revision plan 10.4), normal re-ID
+experiment: e15
+preset: medium
+gen: {p_revise: 0.1}
+fast_walker_fracs: [0.0, 0.05, 0.1, 0.2]
+margins: [0.0, 0.1, 0.2, 0.3]

@@ -1,0 +1,5 @@
+# accuracy under real concurrent delivery (revision plan 5), hard re-ID
+experiment: e12
+preset: medium
+gen: {p_revise: 0.3, sigma: 0.7, lookalike_frac: 0.25}
+delivery_seeds: [0, 1, 2]

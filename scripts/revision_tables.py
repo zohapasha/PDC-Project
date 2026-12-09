@@ -8,6 +8,8 @@
   3. paired statistics   (plan 11)   per-seed / per-scene differences for the comparisons
                                      the text makes; WILDTRACK: bootstrap over GT persons
   4. tree structure      (plan 2.2)  from results/e11_structure*.csv
+  5-9. E12 concurrency, E13 FR-T/NC, E14 outage, E15 walking speed, E16 efficiency
+       (each skipped until its CSV exists)
 Throughput is counted in events (a tracklet or a vector revision), the unit of E4, so the
 per-camera rate is events per camera per second of stream time.
 """
@@ -317,8 +319,178 @@ def structure():
     _write("revision_structure.md", "\n".join(lines) + "\n")
 
 
+# ------------------------------------------------------------------ 5. concurrency (E12)
+def _pm(values, digits=3):
+    values = np.asarray(values, dtype=float)
+    return f"{values.mean():.{digits}f} ± {_ci95(values):.{digits}f}" if len(values) > 1 else f"{values.mean():.{digits}f}"
+
+
+def concurrency():
+    lines = ["# Accuracy under concurrent delivery (plan 5, E12)", "",
+             "Medium campus, versioned splits, multi-process runtime. Per row: run seeds × "
+             "delivery seeds. F1 = pairwise F1 vs GT, mean ± 95% t interval. Agreement = "
+             "pairwise F1 against the deterministic in-process run of the same seed. "
+             "Invariants: runs where all of I1–I5 hold at quiescence. Speed 50 = 50× real "
+             "time (E4's fixed load); 0 = as fast as possible (stress: wall delays become "
+             "large stream-time skew).", "",
+             "| Re-ID | Speed | Delivery | Runs | F1 | Agreement mean (min) | I1–I5 hold | Stale ACKs | "
+             "Quiescence s | Settled p50 / p99 ms |", "|---|---|---|---|---|---|---|---|---|---|"]
+    found = False
+    for label, path in (("normal", "results/e12_concurrency.csv"), ("hard", "results/e12_concurrency_hard.csv")):
+        if not os.path.exists(path):
+            continue
+        found = True
+        table = pd.read_csv(path)
+        invariant_columns = [column for column in table.columns if column.startswith("inv_")]
+        table["all_invariants"] = table[invariant_columns].astype(bool).all(axis=1)
+        for (speed, mode), rows in table.groupby(["speed", "mode"], sort=False):
+            if mode == "deterministic" and speed != 0:
+                continue
+            speed_label = "–" if mode == "deterministic" else ("max" if speed == 0 else f"{speed:g}×")
+            lines.append(
+                f"| {label} | {speed_label} | {mode} | {len(rows)} | {_pm(rows.pw_f1)} "
+                f"| {rows.agree_deterministic.mean():.4f} ({rows.agree_deterministic.min():.4f}) "
+                f"| {int(rows.all_invariants.sum())}/{len(rows)} | {rows.stale_acks.mean():.1f} "
+                f"| {rows.get('quiescence_s', pd.Series([np.nan])).mean():.2f} "
+                f"| {rows.get('settled_ms_p50', pd.Series([np.nan])).mean():.1f} / "
+                f"{rows.get('settled_ms_p99', pd.Series([np.nan])).mean():.1f} |")
+    if found:
+        _write("revision_concurrency.md", "\n".join(lines) + "\n")
+
+
+# ------------------------------------------------------------------ 6. FR-T and NC (E13)
+def freshness():
+    path = "results/e13_freshness.csv"
+    if not os.path.exists(path):
+        return
+    table = pd.read_csv(path)
+    table = table[table.method != "B1_cost_grid"]
+    lines = ["# Periodic recomputation (FR-T) and no-constraint online matching (NC) vs ours (plan 6.1, 6.3, E13)", "",
+             "Medium campus, single process, mean over seeds. Update = per-event processing "
+             "time (ours, NC) or one full recomputation (FR-T). CPU = processing seconds per "
+             "second of stream (FR-T includes matching, measured as NC's cost; above 1 it "
+             "cannot keep up in real time). Staleness = time until a new tracklet is in the "
+             "answer. F1 = pairwise F1 of the answer available at 20 evenly spaced times, "
+             "mean (and at the end). Backlogged = share of recomputations that outlast T.", "",
+             "| Method | T (s) | Update p50 / p99 ms | CPU per stream-s | Staleness p50 / p99 s "
+             "| F1 over time | F1 at end | Recomputes | Backlogged |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for (method, period), rows in table.groupby(["method", "period_s"], sort=False):
+        mean = rows.mean(numeric_only=True)
+        lines.append(
+            f"| {method} | {period:g} | {mean.update_ms_p50:.3g} / {mean.update_ms_p99:.3g} "
+            f"| {mean.cpu_per_stream_s:.4f} | {mean.staleness_s_p50:.3g} / {mean.staleness_s_p99:.3g} "
+            f"| {_pm(rows.f1_mean)} | {mean.f1_final:.4f} | {mean.n_recomputes:,.0f} "
+            f"| {100 * mean.frac_backlogged:.0f}% |")
+    _write("revision_freshness.md", "\n".join(lines) + "\n")
+
+
+# ------------------------------------------------------------------ 7. outage (E14)
+def outage():
+    path = "results/e14_outage.csv"
+    if not os.path.exists(path):
+        return
+    table = pd.read_csv(path)
+    invariant_columns = [column for column in table.columns if column.startswith("inv_")]
+    table["all_invariants"] = table[invariant_columns].astype(bool).all(axis=1)
+    lines = ["# Hub crash and restart under load (plan 8.2–8.4, E14)", "",
+             "Medium campus at 50× real time, versioned splits. plain = no reliable layer; "
+             "reliable = sequence numbers + hub snapshot every 5 s, no failure; crash = "
+             "reliable, hub killed at 40% of the replay and restarted after 5 s from its last "
+             "snapshot. Mean over seeds. Peak staleness = largest site-arrival → hub-applied "
+             "delay. Catch-up = restart → hub has applied every frame that reached a site "
+             "before the restart.", "",
+             "| Variant | F1 | Agreement with plain | Complete | I1–I5 | e2e p50 / p99 ms | Peak staleness s "
+             "| Catch-up s | Site ev/s in outage (outside) | Site p99 ms in outage (outside) "
+             "| Snapshots: n, mean / max ms, share of hub time | Frames resent |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for variant, rows in table.groupby("variant", sort=False):
+        mean = rows.mean(numeric_only=True)
+        if variant == "crash":
+            catch_up = f"{mean.catch_up_s:.2f}"
+            site_rate = f"{mean.site_ev_s_in_outage:.0f} ({mean.site_ev_s_outside:.0f})"
+            site_p99 = f"{mean.site_ms_p99_in_outage:.2f} ({mean.site_ms_p99_outside:.2f})"
+        else:
+            catch_up = site_rate = site_p99 = "–"
+        lines.append(
+            f"| {variant} | {_pm(rows.pw_f1)} | {mean.agree_plain:.4f} "
+            f"| {int(rows.complete.sum())}/{len(rows)} | {int(rows.all_invariants.sum())}/{len(rows)} "
+            f"| {mean.e2e_ms_p50:.1f} / {mean.e2e_ms_p99:.1f} | {mean.peak_staleness_s:.2f} "
+            f"| {catch_up} | {site_rate} | {site_p99} "
+            f"| {mean.n_snapshots:.0f}, {mean.snapshot_ms_mean:.1f} / {mean.snapshot_ms_max:.1f}, "
+            f"{100 * mean.snapshot_share_of_hub_wall:.1f}% | {mean.n_resent:,.0f} |")
+    _write("revision_outage.md", "\n".join(lines) + "\n")
+
+
+# ------------------------------------------------------------------ 8. walking speed (E15)
+def walking():
+    lines = ["# Faster walkers vs walking-time margin (plan 10.4, E15)", "",
+             "Medium campus, mean over seeds. A share of people walk faster than the nominal "
+             "minimum walking time (actual/minimum 0.7–0.95); the constraints use D·(1 − margin). "
+             "Blocked = true consecutive transitions faster than the constraint allows. "
+             "Infeasible = true persons the constraints reject (includes a generator case no "
+             "margin fixes: a walk into an overlapping view and back while still visible).", "",
+             "| Re-ID | Fast share | Margin | Blocked true transitions | Infeasible true persons "
+             "| Ours F1 | B1 F1 | B4 F1 |", "|---|---|---|---|---|---|---|---|"]
+    found = False
+    for label, path in (("normal", "results/e15_walking.csv"), ("hard", "results/e15_walking_hard.csv")):
+        if not os.path.exists(path):
+            continue
+        found = True
+        table = pd.read_csv(path)
+        for (share, margin), rows in table.groupby(["fast_walker_frac", "margin"]):
+            by_method = {method: group for method, group in rows.groupby("method")}
+            ours = by_method["ours"]
+            lines.append(
+                f"| {label} | {share:g} | {margin:g} | {ours.gt_n_violating.mean():,.0f} "
+                f"({100 * ours.gt_frac_violating.mean():.1f}%) | {ours.gt_infeasible_persons.mean():.1f} "
+                f"| {_pm(ours.pw_f1)} | {_pm(by_method['B1_offline'].pw_f1)} "
+                f"| {_pm(by_method['B4_no_constraints'].pw_f1)} |")
+    if found:
+        _write("revision_walking.md", "\n".join(lines) + "\n")
+
+
+# ------------------------------------------------------------------ 9. efficiency (E16)
+def efficiency():
+    path = "results/e16_efficiency.csv"
+    if not os.path.exists(path):
+        return
+    table = pd.read_csv(path)
+    lines = ["# Sequential vs parallel, throughput with repetitions, hub CPU profile (plan 6.2, 9.1–9.5, E16)", "",
+             "Medium campus, strong scaling (the campus is fixed; only the number of sites "
+             "changes). T1 = one central instance in one process. Tseq = the method's work in "
+             "one process, in stream order (for ours: VCSync-SEQ, all sites and the hub; for "
+             "CEN-MT: the hub and every shard). Tpar = multi-process at max speed, processes "
+             "pinned to cores, mean ± 95% t interval over repetitions. Throughput warm = "
+             "events after the first 10% of the stream / time to process them (sustained). "
+             "Comparisons = vectors scored per event, all processes together. Efficiency = "
+             "Tseq / Tpar / processes.", "",
+             "| Sites | Method | Procs | T1 s | Tseq s | Tpar s | Speed-up vs Tseq | vs T1 | Efficiency "
+             "| Throughput ev/s | Warm ev/s | Comparisons per event | Hub CPU use |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    share_columns = [column for column in table.columns if column.startswith("hub_share_")]
+    profile_lines = ["", "## Hub CPU by category (share of the hub's handled time, mean over repetitions)", "",
+                     "| Sites | Method | " + " | ".join(column[len("hub_share_"):] for column in share_columns) + " |",
+                     "|---|---|" + "---|" * len(share_columns)]
+    for (n_sites, method), rows in table.groupby(["n_sites", "method"], sort=False):
+        mean = rows.mean(numeric_only=True)
+        lines.append(
+            f"| {n_sites} | {method} | {mean.n_processes:.0f} | {mean.T1_s:.1f} | {mean.Tseq_s:.1f} "
+            f"| {_pm(rows.Tpar_s, 1)} | {mean.speedup_vs_seq:.2f} | {mean.speedup_vs_T1:.2f} "
+            f"| {mean.efficiency:.2f} | {_pm(rows.throughput_ev_s, 0)} | {_pm(rows.throughput_warm_ev_s, 0)} "
+            f"| {mean.comparisons_per_event:,.0f} | {mean.hub_cpu_util:.2f} |")
+        profile_lines.append(f"| {n_sites} | {method} | "
+                             + " | ".join(f"{100 * mean[column]:.1f}%" for column in share_columns) + " |")
+    _write("revision_efficiency.md", "\n".join(lines + profile_lines) + "\n")
+
+
 if __name__ == "__main__":
     structure()
     exposure()
     cameras_supported()
     paired_statistics()
+    concurrency()
+    freshness()
+    outage()
+    walking()
+    efficiency()
