@@ -35,7 +35,7 @@ PIPELINE_ARGS_OF_MODE = {
           " --e4_sites 1,2,4 --e4_seeds 0-2 --e4_speed 20 --blas_threads 1",
     # revision plan: per scene E1/E5 plus tree structure (E11), concurrent delivery (E12)
     # and the walking-time margin sweep; overlap closure counts go to the profile JSON.
-    # Reuses the features cached by "full" when its output is attached.
+    # Extracts features on the GPU (about 8.5 min per scene).
     "revision": "--split test --e1_scenes " + ",".join(f"scene_{i:03d}" for i in range(61, 71)) +
                 " --e4_scenes '' --extra_experiments e11,e12 --margins 0,0.05,0.1,0.2,0.3",
     # campus part of "full" only (its per-scene E1/E5 part already ran)
@@ -47,7 +47,7 @@ PIPELINE_ARGS_OF_MODE = {
 
 # per-mode kernel settings: GPU, and earlier kernels whose output holds cached features
 KERNEL_SETTINGS_OF_MODE = {"e4": {"gpu": False, "cache_from": ["argus-nvidia-mtmc-campus"]},
-                           "revision": {"gpu": True, "cache_from": ["argus-nvidia-mtmc"]}}
+                           "revision": {"gpu": True}}
 
 
 def git(*git_args):
