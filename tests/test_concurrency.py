@@ -137,3 +137,32 @@ def test_hub_restart_from_snapshot_converges(crash_at, outage):
     assert agreement(result["hub"].engine.partition(),
                      reference["hub"].engine.partition()) > 0.95
     assert result["catch_up_s"] is not None and np.isfinite(result["catch_up_s"])
+
+
+# ------------------------------------------------------------------ multi-process runtime
+def _mp_stream_path():
+    from argus.gen.campus import cache_path, load_or_generate
+    config = GenConfig(n_buildings=3, cams_per_building=5, n_people=120, duration=900,
+                       p_cross=0.4, p_revise=0.3, lookalike_frac=0.3, sigma=0.7, seed=11)
+    return load_or_generate(config), cache_path(config)
+
+
+def test_multiprocess_with_delays_keeps_invariants():
+    from argus.sync.mp import run_mp
+    stream, path = _mp_stream_path()
+    run = run_mp(path, stream.topology, ENGINE_CONFIG, delay="heavy", delivery_seed=4,
+                 return_state=True, timeout=300)
+    hub, sites = run["hub"]["hub"], [result["site"] for result in run["sites"]]
+    assert all(check_invariants(hub, sites).values())
+    assert run["quiescence_s"] >= 0
+
+
+def test_multiprocess_hub_crash_and_restart_converges():
+    from argus.sync.mp import run_mp
+    stream, path = _mp_stream_path()
+    run = run_mp(path, stream.topology, ENGINE_CONFIG, speed=200.0, reliable=True,
+                 snapshot_every=0.5, crash_at=0.5, outage=1.0, return_state=True, timeout=300)
+    hub, sites = run["hub"]["hub"], [result["site"] for result in run["sites"]]
+    assert run["hub"]["restored"] and sum(result["n_resent"] for result in run["sites"]) > 0
+    assert len(hub.engine.vertices) == stream.n_tracklets
+    assert all(check_invariants(hub, sites).values())
