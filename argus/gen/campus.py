@@ -57,13 +57,19 @@ class GenConfig:
 
     def cache_key(self) -> str:
         settings = asdict(self)
-        for name, default in _KEY_OPTIONAL_DEFAULTS.items():   # added later: keep old keys
+        for name, default in _KEY_OPTIONAL_DEFAULTS.items():
             if settings[name] == default:
                 del settings[name]
+        settings["generator_version"] = GENERATOR_VERSION
         return hashlib.sha1(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:12]
 
 
 _KEY_OPTIONAL_DEFAULTS = {"fast_walker_frac": 0.0, "fast_walker_slack": (0.7, 0.95)}
+# 2 (2026-12-09): a walk into an overlapping view can no longer re-enter a camera while
+# the person is still visible there. Version 1 produced two simultaneous tracklets of one
+# person on one camera (A -> overlapping B -> back to A), so 15-65% of true persons were
+# infeasible under the constraints. Part of the cache key: old streams are not reused.
+GENERATOR_VERSION = 2
 
 
 @dataclass
@@ -231,6 +237,7 @@ def generate(config: GenConfig) -> Stream:
         start_time = float(rng.uniform(0, config.start_frac * config.duration))
         dwell = min(config.dwell_max, float(rng.lognormal(dwell_log_mean, 0.5)))
         visits.append((person_id, current_camera, start_time, start_time + dwell))
+        visible_until = {current_camera: start_time + dwell}   # camera -> end of last visit
         free_at = start_time + dwell                      # when the person can walk on
         last_start, last_dwell = start_time, dwell
         while free_at < config.duration:
@@ -248,6 +255,10 @@ def generate(config: GenConfig) -> Stream:
                 dwell = min(config.dwell_max, float(rng.lognormal(dwell_log_mean, 0.5)))
                 if step_walk_time == 0.0:   # overlapping view: appears while still visible
                     visit_start = last_start + float(rng.uniform(0.2, 0.8)) * last_dwell
+                    if visit_start < visible_until.get(next_camera, -np.inf):
+                        # still in that camera's view (walked back): one person cannot be
+                        # two tracklets on one camera at once; re-acquired after it ends
+                        visit_start = visible_until[next_camera] + float(rng.uniform(0.5, 2.0))
                 else:
                     slack = float(rng.uniform(*config.walk_slack))
                     if is_fast_walker[person_id]:
@@ -255,6 +266,7 @@ def generate(config: GenConfig) -> Stream:
                     visit_start = free_at + step_walk_time * slack
                 visit_end = visit_start + dwell
                 visits.append((person_id, next_camera, visit_start, visit_end))
+                visible_until[next_camera] = max(visible_until.get(next_camera, -np.inf), visit_end)
                 free_at = max(free_at, visit_end)
                 last_start, last_dwell = visit_start, dwell
                 current_camera = next_camera

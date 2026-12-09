@@ -94,15 +94,14 @@ def test_margin_unblocks_faster_walkers():
     relaxed = stream.topology.with_walk_margin(0.3)
     assert transition_violations(*args, relaxed)["n_violating"] == 0
     gt_partition = {tracklet_id: int(person) for tracklet_id, person in enumerate(stream.gt_person_ids)}
-    infeasible_nominal = evaluate(gt_partition, stream, ConstraintChecker(stream.topology))["violations"]
-    infeasible_relaxed = evaluate(gt_partition, stream, ConstraintChecker(relaxed))["violations"]
-    # what is left is not speed: a walk A -> overlapping B -> back to A while still in A's
-    # view gives two simultaneous tracklets on one camera, which no margin can allow
-    assert infeasible_relaxed < infeasible_nominal / 3
+    assert evaluate(gt_partition, stream, ConstraintChecker(stream.topology))["violations"] > 0
+    assert evaluate(gt_partition, stream, ConstraintChecker(relaxed))["violations"] == 0
     # no faster walkers: the true persons are feasible under the nominal walking times
     plain = generate(BASE)
     assert transition_violations(plain.camera_ids, plain.start_times, plain.end_times,
                                  plain.gt_person_ids, plain.topology)["n_violating"] == 0
+    plain_partition = {tracklet_id: int(person) for tracklet_id, person in enumerate(plain.gt_person_ids)}
+    assert evaluate(plain_partition, plain, ConstraintChecker(plain.topology))["violations"] == 0
 
 
 def test_multiprocess_central_mt_matches_centralized():
