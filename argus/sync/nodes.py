@@ -4,7 +4,8 @@ from __future__ import annotations
 import numpy as np
 
 from ..common.topology import Topology
-from ..common.types import (DELTA_BELONGS_TO, DELTA_TREE_EDGE_REMOVED, EVENT_TRACKLET, INF)
+from ..common.types import (DELTA_BELONGS_TO, DELTA_TREE_EDGE_REMOVED, EVENT_TRACKLET, INF,
+                            NO_PARENT)
 from ..core.node import IdentityNode
 from . import protocol
 
@@ -16,17 +17,42 @@ class Site:
         self.node = IdentityNode(topology, engine_config, match_camera_ids=camera_ids,
                                  emit_tree_deltas=True, mode=mode)
         self.is_border_camera = topology.is_border_camera
+        self.versioned = bool(engine_config.get("versioned_splits", False))
+        self.edge_version: dict[tuple, int] = {}     # (min, max) pair -> last version sent
+        self.n_stale_splits = 0
 
     def _drain_deltas(self, messages):
         """Turn the engine's emitted tree deltas into EdgeAdd / EdgeDel messages."""
         engine = self.node.engine
+        versioned, edge_version = self.versioned, self.edge_version
         for delta in engine.emitted_deltas:
+            if versioned:
+                key = (delta[1], delta[2]) if delta[1] < delta[2] else (delta[2], delta[1])
+                version = edge_version[key] = edge_version.get(key, 0) + 1
             if delta[0] == DELTA_TREE_EDGE_REMOVED:
-                messages.append([protocol.MSG_EDGE_DELETE, delta[1], delta[2]])
+                message = [protocol.MSG_EDGE_DELETE, delta[1], delta[2]]
             else:                          # new tree match, or a tree match's new score
-                messages.append([protocol.MSG_EDGE_ADD, delta[1], delta[2], float(delta[3])])
+                message = [protocol.MSG_EDGE_ADD, delta[1], delta[2], float(delta[3])]
+            if versioned:
+                message.append(version)
+            messages.append(message)
         engine.emitted_deltas = []
         return messages
+
+    def is_tree_match(self, tracklet_a, tracklet_b) -> bool:
+        vertices = self.node.engine.vertices
+        vertex_a, vertex_b = vertices.get(tracklet_a), vertices.get(tracklet_b)
+        return (vertex_a is not None and vertex_b is not None
+                and (vertex_a.parent_id == tracklet_b or vertex_b.parent_id == tracklet_a))
+
+    def tree_matches(self) -> dict:
+        """(min, max) pair -> version, for every current tree match (I3 checks)."""
+        matches = {}
+        for tracklet_id, vertex in self.node.engine.vertices.items():
+            if vertex.parent_id != NO_PARENT:
+                key = (min(tracklet_id, vertex.parent_id), max(tracklet_id, vertex.parent_id))
+                matches[key] = self.edge_version.get(key, 0)
+        return matches
 
     def on_tracklet(self, tracklet_id, camera_id, start_time, end_time, vector):
         self.node.on_tracklet(tracklet_id, camera_id, start_time, end_time, vector)
@@ -44,10 +70,21 @@ class Site:
             messages.append([protocol.MSG_BORDER_REVISE, tracklet_id, protocol.vector_to_bytes(vector)])
         return messages
 
-    def on_split_request(self, tracklet_a, tracklet_b):
-        """Hub SplitRequest: delete and block the match; return the resulting deltas."""
+    def on_split_request(self, tracklet_a, tracklet_b, version=None):
+        """Hub SplitRequest: delete and block the match; return the resulting deltas.
+        Versioned: only if (a, b) is still a tree match at exactly `version`; else STALE."""
+        if not self.versioned:
+            self.node.engine.remove_match(tracklet_a, tracklet_b, block=True)
+            return self._drain_deltas([])
+        key = (tracklet_a, tracklet_b) if tracklet_a < tracklet_b else (tracklet_b, tracklet_a)
+        if self.edge_version.get(key, 0) != version or not self.is_tree_match(tracklet_a, tracklet_b):
+            self.n_stale_splits += 1
+            return [[protocol.MSG_SPLIT_ACK, tracklet_a, tracklet_b, version, protocol.SPLIT_STALE]]
         self.node.engine.remove_match(tracklet_a, tracklet_b, block=True)
-        return self._drain_deltas([])
+        messages = self._drain_deltas([])
+        messages.append([protocol.MSG_SPLIT_ACK, tracklet_a, tracklet_b, version,
+                         protocol.SPLIT_DONE])
+        return messages
 
     def person_table(self):
         """Full person table (B6)."""
@@ -72,11 +109,20 @@ class Hub:
         self.engine = self.node.engine
         self.site_of_camera = topology.site_of_camera
         self.site_owned_matches = {}     # (min, max) tracklet pair -> owning site_id
+        self.site_match_version = {}     # (min, max) pair -> version of the hub's copy
+        self.pending_splits = {}         # (min, max) pair -> version of the SplitRequest sent
+        self.versioned = bool(engine_config.get("versioned_splits", False))
         self.n_split_requests = 0
+        self.n_stale_acks = 0
         if self.ownership == "b":
-            self.node.is_site_owned_match = (
-                lambda tracklet_a, tracklet_b:
-                self._pair_key(tracklet_a, tracklet_b) in self.site_owned_matches)
+            self.node.is_site_owned_match = self.is_site_owned_match
+
+    def is_site_owned_match(self, tracklet_a, tracklet_b) -> bool:
+        return self._pair_key(tracklet_a, tracklet_b) in self.site_owned_matches
+
+    def _unblock(self, key):
+        self.engine.blocked_pairs.discard(key)
+        self.engine.blocked_pairs.discard((key[1], key[0]))
 
     @staticmethod
     def _pair_key(tracklet_a, tracklet_b):
@@ -93,12 +139,31 @@ class Hub:
                 return []
             key = self._pair_key(tracklet_a, tracklet_b)
             owning_site = int(self.site_of_camera[engine.vertices[tracklet_a].camera_id])
+            if self.versioned:
+                version = message[4]
+                pending = self.pending_splits.get(key)
+                if pending is not None and version > pending:
+                    # a newer version than the one the hub split: judge it afresh
+                    del self.pending_splits[key]
+                    self._unblock(key)
+                self.site_match_version[key] = version
             self.site_owned_matches[key] = owning_site
             engine.add_match(tracklet_a, tracklet_b, message[3] if len(message) > 3 else INF)
             return self._collect_split_requests(new_site_match=key)
         if message_type == protocol.MSG_EDGE_DELETE:
-            self.site_owned_matches.pop(self._pair_key(message[1], message[2]), None)
+            key = self._pair_key(message[1], message[2])
+            self.site_owned_matches.pop(key, None)
+            self.site_match_version.pop(key, None)
             engine.remove_match(message[1], message[2])
+        elif message_type == protocol.MSG_SPLIT_ACK:
+            _, tracklet_a, tracklet_b, version, status = message
+            key = self._pair_key(tracklet_a, tracklet_b)
+            if self.pending_splits.get(key) == version:
+                del self.pending_splits[key]
+                if status == protocol.SPLIT_STALE:
+                    self._unblock(key)        # the site kept a newer version of the match
+            if status == protocol.SPLIT_STALE:
+                self.n_stale_acks += 1
         elif message_type == protocol.MSG_TRACKLET_RECORD:
             # site_tag = the tracklet's site: enables the site-pure fast path
             _, tracklet_id, camera_id, start_time, end_time = message
@@ -133,7 +198,12 @@ class Hub:
             if site_id is None:
                 continue
             engine.remove_match(key[0], key[1], block=True)   # not accepted here: no-op on the forest
-            split_requests.append((site_id, [protocol.MSG_SPLIT_REQUEST, key[0], key[1]]))
+            split_request = [protocol.MSG_SPLIT_REQUEST, key[0], key[1]]
+            if self.versioned:
+                version = self.site_match_version.pop(key)
+                self.pending_splits[key] = version
+                split_request.append(version)
+            split_requests.append((site_id, split_request))
             self.n_split_requests += 1
         return split_requests
 

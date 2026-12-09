@@ -9,6 +9,17 @@ Two-level (ours): sites send identity *changes*, never full state.
 Hub -> site:
   SplitRequest    [10, tracklet_a, tracklet_b]                     hub rejected a site match
 
+Versioned splits (engine config versioned_splits=True; resolves the split/local-change
+race of the multi-process runtime). Every EdgeAdd/EdgeDel the site emits for a pair bumps
+that pair's version and carries it; a SplitRequest names the version the hub judged; the
+site applies it only to that exact version and acknowledges:
+  EdgeAdd         [4, tracklet_a, tracklet_b, score, version]
+  EdgeDel         [5, tracklet_a, tracklet_b, version]
+  SplitRequest    [10, tracklet_a, tracklet_b, version]
+  SplitAck        [15, tracklet_a, tracklet_b, version, status]    site -> hub (0 done, 1 stale)
+A stale split is dropped; the hub re-evaluates the pair when the newer EdgeAdd (already
+sent, FIFO before the ack) arrives.
+
 Ownership option (b) (default): the hub embeds site tree matches with their real scores
 and resolves conflicts exactly like a single instance. When the hub cuts or rejects a
 site-owned match whose endpoints end up in different hub persons, it sends SplitRequest;
@@ -39,13 +50,17 @@ MSG_FULL_REVISE = 7
 MSG_SITE_TABLE = 8
 MSG_END = 9
 MSG_SPLIT_REQUEST = 10
+MSG_SPLIT_ACK = 15
+SPLIT_DONE = 0
+SPLIT_STALE = 1
 
 # Names used in byte/message-count reports (result columns are "bytes_<name>")
 MESSAGE_TYPE_NAMES = {
     MSG_TRACKLET_RECORD: "TrackletRecord", MSG_BORDER_TRACKLET: "BorderTracklet",
     MSG_BORDER_REVISE: "BorderRevise", MSG_EDGE_ADD: "EdgeAdd", MSG_EDGE_DELETE: "EdgeDel",
     MSG_FULL_TRACKLET: "FullTracklet", MSG_FULL_REVISE: "FullRevise",
-    MSG_SITE_TABLE: "SiteTable", MSG_END: "End", MSG_SPLIT_REQUEST: "SplitRequest"}
+    MSG_SITE_TABLE: "SiteTable", MSG_END: "End", MSG_SPLIT_REQUEST: "SplitRequest",
+    MSG_SPLIT_ACK: "SplitAck"}
 
 
 def pack(message) -> bytes:

@@ -111,7 +111,7 @@ def run_two_level(stream, engine_config: dict, topology=None, mode: str = "full"
             for site_id, split_request in hub.handle(message):
                 bytes_by_type[split_request[0]] += len(protocol.pack(split_request))
                 count_by_type[split_request[0]] += 1
-                replies.extend(sites[site_id].on_split_request(split_request[1], split_request[2]))
+                replies.extend(sites[site_id].on_split_request(*split_request[1:]))
             work.extendleft(reversed(replies))
         if on_belongs_to is not None and hub.engine.emitted_deltas:   # BelongsTo deltas for a sink
             on_belongs_to(event_time, [delta for delta in hub.engine.emitted_deltas
