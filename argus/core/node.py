@@ -24,6 +24,8 @@ class IdentityNode:
         self.is_site_owned_match = None          # hub: predicate for site-owned matches
         self.max_tracklet_duration = 1.0
         self._n_matched_tracklets = 0
+        self.n_candidates_total = 0              # candidates (score >= tau_keep) of new tracklets
+        self.max_candidates = 0
 
     def on_tracklet(self, tracklet_id, camera_id, start_time, end_time, vector=None, site_tag=-1):
         engine, matcher = self.engine, self.matcher
@@ -34,6 +36,9 @@ class IdentityNode:
             return
         candidates = matcher.candidates(camera_id, start_time, vector)
         matcher.add(tracklet_id, camera_id, start_time, end_time, vector)
+        self.n_candidates_total += len(candidates)
+        if len(candidates) > self.max_candidates:
+            self.max_candidates = len(candidates)
         for other_id, score in candidates:            # strongest first
             engine.add_match(tracklet_id, other_id, score)
         self._n_matched_tracklets += 1

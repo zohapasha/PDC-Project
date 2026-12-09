@@ -58,6 +58,9 @@ class IdentityEngine:
         self._next_person_id = 0
         self.emitted_deltas: list = []           # committed deltas (see DELTA_* in types)
         self.op_log: list[OpRecord] = []
+        # per tree-edge cut (full mode): (subtree size, backup links scanned, repaired 0/1)
+        self.cut_stats: list = []
+        self._backup_links_scanned = 0
         # per-op scratch
         self._pending_deltas: list = []
         self._original_person_of: dict = {}      # tracklet_id -> person_id before this op
@@ -110,6 +113,7 @@ class IdentityEngine:
         if not backup_links:
             return
         marked = search[0]
+        self._backup_links_scanned += len(backup_links)
         for partner_id, score in backup_links.items():
             if partner_id not in marked and (search[1] is None or score > search[1][2]):
                 search[1] = (vertex_id, partner_id, score)
@@ -371,11 +375,14 @@ class IdentityEngine:
         scheduler.run()
         subtree_set = set(subtree)
         backup_search = [subtree_set, None]
+        self._backup_links_scanned = 0
         for vertex_id in subtree:
             scheduler.send(vertex_id, CHECK_BACKUP, backup_search)
         scheduler.run()
         best_backup = backup_search[1]
-        if best_backup is not None and best_backup[2] >= self.tau_accept:
+        repaired = best_backup is not None and best_backup[2] >= self.tau_accept
+        self.cut_stats.append((len(subtree), self._backup_links_scanned, int(repaired)))
+        if repaired:
             inside_id, outside_id, backup_score = best_backup
             del vertices[inside_id].backup_links[outside_id], vertices[outside_id].backup_links[inside_id]
             scheduler.send(inside_id, REROOT, (NO_PARENT, 0.0))

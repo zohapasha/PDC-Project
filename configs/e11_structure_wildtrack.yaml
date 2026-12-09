@@ -1,0 +1,4 @@
+# as e11_structure, WILDTRACK test split (see real_wildtrack.yaml)
+experiment: e11
+stream: data/real/wildtrack_test.parquet
+engine: {tau_accept: 0.5, tau_keep: 0.5}

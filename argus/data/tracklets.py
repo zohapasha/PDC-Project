@@ -96,10 +96,16 @@ def estimate_topology(train_tracklets: pd.DataFrame, n_cameras: int, site_of_cam
                  for camera_a in range(n_cameras) for camera_b in range(camera_a + 1, n_cameras)
                  if walk_time[camera_a, camera_b] < default_far]
     # one "building" per camera keeps the generic site mapping (site_of_building = site)
-    return Topology(n_cameras, walk_time, overlap_groups(n_cameras, sorted(overlap_pairs)),
-                    np.arange(n_cameras),
-                    np.ones(n_cameras, bool) if is_entrance is None else np.asarray(is_entrance),
-                    site_of_camera, corridors)
+    topology = Topology(n_cameras, walk_time, overlap_groups(n_cameras, sorted(overlap_pairs)),
+                        np.arange(n_cameras),
+                        np.ones(n_cameras, bool) if is_entrance is None else np.asarray(is_entrance),
+                        site_of_camera, corridors)
+    # overlap groups are the transitive closure of the detected pairs (needed for the
+    # linear constraint check); record how many pairs the closure added
+    group_sizes = np.bincount(topology.overlap_group_of_camera)
+    topology.n_detected_overlap_pairs = len(overlap_pairs)
+    topology.n_closed_overlap_pairs = int((group_sizes * (group_sizes - 1) // 2).sum())
+    return topology
 
 
 def to_stream(tracklet_table: pd.DataFrame, vectors: np.ndarray, topology: Topology, fps: float,
@@ -180,6 +186,8 @@ def build_split_streams(tracklet_table: pd.DataFrame, vectors: np.ndarray, provi
     walk_time = topology.walk_time
     is_finite_walk = (walk_time > 0) & (walk_time < _FAR_WALK_TIME)
     summary = {"n_overlap_groups": int(topology.overlap_group_of_camera.max()) + 1,
+               "n_detected_overlap_pairs": getattr(topology, "n_detected_overlap_pairs", None),
+               "n_closed_overlap_pairs": getattr(topology, "n_closed_overlap_pairs", None),
                "n_sites": int(topology.n_sites),
                "n_border_cams": int(topology.is_border_camera.sum()),
                "D_finite_median_s": float(np.median(walk_time[is_finite_walk]))

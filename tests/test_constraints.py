@@ -120,3 +120,47 @@ def test_windowed_can_merge_equals_all_pairs(checker_and_lists):
         earlier, later = sorted((visit_of_tracklet[witness[0]], visit_of_tracklet[witness[1]]))
         assert not checker.compatible(earlier, later)
         assert (witness[0] < 1000) != (witness[1] < 1000)       # witness crosses the two lists
+
+
+def test_non_transitive_overlap_counterexample_is_closed():
+    # Revision plan 1.1: A-B and B-C overlap, A-C do not. Visits u on A [0, 100],
+    # p on B [10, 200], v on C from 50. Overlap groups are the transitive closure, so A
+    # and C are treated as overlapping: both checks accept, and they agree. Without the
+    # closure the linear check would accept a list the pairwise rule rejects.
+    A, B, C = 0, 1, 2
+    overlap_pairs = [(A, B), (B, C)]
+    topology = make_topology(3, [(A, B, 0.0), (B, C, 0.0)], overlap_pairs)
+    groups = topology.overlap_group_of_camera
+    assert groups[A] == groups[B] == groups[C]           # closure added A-C
+    assert topology.walk_time[A, C] == 0.0
+    checker = ConstraintChecker(topology)
+    visits = [(0.0, 100.0, A, 0), (10.0, 200.0, B, 1), (50.0, 60.0, C, 2)]
+    assert checker.feasible(visits) == checker.feasible_bruteforce(visits) is True
+    # closure only loosens: a same-camera overlap is still rejected by both
+    visits = [(0.0, 100.0, A, 0), (10.0, 200.0, B, 1), (50.0, 60.0, A, 2)]
+    assert checker.feasible(visits) == checker.feasible_bruteforce(visits) is False
+
+
+@st.composite
+def chain_overlap_topology_and_visits(draw):
+    """Always contains a non-transitive overlap chain 0-1-2 (0-2 not a detected pair)."""
+    n_cameras = draw(st.integers(3, 6))
+    corridors = [(1, 0, float(draw(st.integers(1, 30)))), (2, 1, float(draw(st.integers(1, 30))))]
+    for camera in range(3, n_cameras):
+        corridors.append((camera, draw(st.integers(0, camera - 1)), float(draw(st.integers(1, 30)))))
+    overlap_pairs = [(0, 1), (1, 2)] + [(a, b) for a, b, _ in corridors[2:] if draw(st.booleans())]
+    topology = make_topology(n_cameras, corridors, overlap_pairs)
+    visits = []
+    for tracklet_id in range(draw(st.integers(2, 9))):
+        start = float(draw(st.integers(0, 200)))
+        visits.append((start, start + float(draw(st.integers(1, 30))),
+                       draw(st.integers(0, n_cameras - 1)), tracklet_id))
+    return topology, sorted(visits)
+
+
+@settings(max_examples=2000, deadline=None)
+@given(chain_overlap_topology_and_visits())
+def test_linear_check_equals_all_pairs_with_overlap_chains(topology_with_visits):
+    topology, visits = topology_with_visits
+    checker = ConstraintChecker(topology)
+    assert checker.feasible(visits) == checker.feasible_bruteforce(visits)

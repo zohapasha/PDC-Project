@@ -1,0 +1,4 @@
+# as e11_structure, hard re-ID setting
+experiment: e11
+preset: medium
+gen: {p_revise: 0.3, sigma: 0.7, lookalike_frac: 0.25}

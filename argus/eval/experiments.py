@@ -12,7 +12,8 @@ import numpy as np
 from ..baselines.offline import connected_components, full_recompute
 from ..common.constraints import ConstraintChecker
 from ..common.types import (CORRECTION_OP_KINDS, OP_CONFLICT_REJECTED, OP_CONFLICT_RESOLVED,
-                            OP_DELETE_BACKUP, OP_DELETE_TREE_EDGE, OP_KIND_NAMES)
+                            OP_DELETE_BACKUP, OP_DELETE_TREE_EDGE, OP_KIND_NAMES, OP_MERGE,
+                            EVENT_TRACKLET)
 from ..gen.campus import GenConfig, Stream, cache_path, load_or_generate
 from ..sync.sim import b6_periodic_sync_bytes, run_centralized_hub, run_single, run_two_level
 from .metrics import agreement, evaluate
@@ -399,5 +400,97 @@ def e9_radius(params, seed):
     return rows
 
 
+# ============================================================================ E11
+def _tree_height(engine, person):
+    """Height of a person's tree (root depth 0), by a walk over child lists."""
+    vertices = engine.vertices
+    height, frontier = 0, [person.root_id]
+    while True:
+        next_frontier = [child for vertex_id in frontier for child in vertices[vertex_id].child_ids]
+        if not next_frontier:
+            return height
+        height += 1
+        frontier = next_frontier
+
+
+def _binned(values_x, values_y, edges, label):
+    """Median / p99 / mean of y per bin of x (edges are bin lower bounds)."""
+    values_x, values_y = np.asarray(values_x), np.asarray(values_y)
+    rows = []
+    for low, high in zip(edges, list(edges[1:]) + [np.inf]):
+        mask = (values_x >= low) & (values_x < high)
+        if mask.any():
+            rows.append({"row_kind": label, "bin_low": float(low), "bin_high": float(high),
+                         "n": int(mask.sum()), "median": float(np.median(values_y[mask])),
+                         "mean": float(values_y[mask].mean()),
+                         "p99": float(np.percentile(values_y[mask], 99)),
+                         "max": float(values_y[mask].max())})
+    return rows
+
+
+def e11_structure(params, seed):
+    """Tree depth, backup-link probes, candidates per tracklet and per-update cost vs
+    person size and vs graph size (single centralized instance, no timing claims)."""
+    from ..core.node import IdentityNode
+    from ..sync.sim import _iterate_events
+    stream = load_stream(params, seed)
+    config = engine_config(params)
+    node = IdentityNode(stream.topology, config)
+    engine = node.engine
+    merge_size_height = []                      # (merged person size, tree height after)
+    merge_persons = engine._merge_persons
+
+    def merge_and_measure(tracklet_a, tracklet_b, score):
+        merge_persons(tracklet_a, tracklet_b, score)
+        person = engine.persons[engine.vertices[tracklet_a].person_id]
+        merge_size_height.append((person.size, _tree_height(engine, person)))
+    engine._merge_persons = merge_and_measure
+    for event_type, tracklet_id, camera_id, start_time, end_time, vector, _ in _iterate_events(stream):
+        if event_type == EVENT_TRACKLET:
+            node.on_tracklet(tracklet_id, camera_id, start_time, end_time, vector)
+        else:
+            node.on_revise(tracklet_id, vector)
+    sizes, heights = (np.array(column) for column in zip(*merge_size_height))
+    vertex_depths = np.array(engine.depths())
+    final_heights = np.array([_tree_height(engine, person) for person in engine.persons.values()])
+    cut_stats = np.array(engine.cut_stats) if engine.cut_stats else np.zeros((0, 3))
+    duration = float(stream.end_times.max() - stream.start_times.min())
+    info = _stream_info(stream)
+    summary = {"row_kind": "summary", **info, "duration_s": duration,
+               "tracklets_per_cam_s": stream.n_tracklets / stream.topology.n_cameras / duration,
+               "n_merges": len(sizes),
+               "height_after_merge_mean": float(heights.mean()),
+               "height_after_merge_p99": float(np.percentile(heights, 99)),
+               "height_after_merge_max": int(heights.max()),
+               "vertex_depth_mean": float(vertex_depths.mean()),
+               "vertex_depth_p99": float(np.percentile(vertex_depths, 99)),
+               "vertex_depth_max": int(vertex_depths.max()),
+               "final_height_max": int(final_heights.max()),
+               "person_size_max": int(max(person.size for person in engine.persons.values())),
+               "n_cuts": len(cut_stats),
+               "backup_scanned_mean": float(cut_stats[:, 1].mean()) if len(cut_stats) else 0.0,
+               "backup_scanned_p99": float(np.percentile(cut_stats[:, 1], 99)) if len(cut_stats) else 0.0,
+               "backup_scanned_max": int(cut_stats[:, 1].max()) if len(cut_stats) else 0,
+               "cut_subtree_mean": float(cut_stats[:, 0].mean()) if len(cut_stats) else 0.0,
+               "cut_repaired_frac": float(cut_stats[:, 2].mean()) if len(cut_stats) else 0.0,
+               "candidates_per_tracklet": node.n_candidates_total / max(1, node._n_matched_tracklets),
+               "candidates_max": node.max_candidates,
+               "scored_per_tracklet": node.matcher.n_scored / max(1, node._n_matched_tracklets)}
+    rows = [summary]
+    size_edges = [1, 2, 5, 10, 20, 50, 100, 200, 500]
+    rows += _binned(sizes, heights, size_edges, "height_by_person_size")
+    ops = [op for op in engine.op_log if op.kind in (OP_MERGE,) + CORRECTION_OP_KINDS]
+    person_sizes = [op.person_size for op in ops]
+    graph_sizes = [op.graph_size for op in ops]
+    messages = [op.n_messages for op in ops]
+    rows += _binned(person_sizes, messages, size_edges, "messages_by_person_size")
+    graph_edges = list(np.linspace(0, stream.n_tracklets, 6)[:-1])
+    rows += _binned(graph_sizes, messages, graph_edges, "messages_by_graph_size")
+    for row in rows:
+        row.setdefault("dataset", params.get("tag", ""))
+    return rows
+
+
 EXPERIMENTS = {"e1": e1_accuracy, "e2": e2_incremental, "e3": e3_corrections, "e4": e4_scaling,
-               "e5": e5_bytes, "e6": e6_noise, "e7": e7_cross, "e8": e8_neo4j, "e9": e9_radius}
+               "e5": e5_bytes, "e6": e6_noise, "e7": e7_cross, "e8": e8_neo4j, "e9": e9_radius,
+               "e11": e11_structure}
