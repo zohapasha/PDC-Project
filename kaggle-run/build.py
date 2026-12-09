@@ -98,6 +98,9 @@ if __name__ == "__main__":
                 "enable_gpu": settings.get("gpu", True), "enable_internet": True,
                 "dataset_sources": [], "competition_sources": [], "kernel_sources": cache_kernels,
                 "model_sources": []}
+    if metadata["enable_gpu"]:
+        # without a machine shape Kaggle may wait for a P100 for hours; T4 starts sooner
+        metadata["machine_shape"] = "NvidiaTeslaT4"
     with open(os.path.join(output_dir, "kernel-metadata.json"), "w") as file:
         json.dump(metadata, file, indent=1)
     print(f"wrote {output_dir}/run.py and kernel-metadata.json (id {username}/{slug}, code {commit})")
