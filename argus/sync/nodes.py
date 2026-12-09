@@ -105,7 +105,8 @@ class Hub:
         self.ownership = engine_config.get("ownership", "b")
         self.node = IdentityNode(topology, engine_config, match_camera_ids=border_camera_ids,
                                  cross_site_only=True, emit_tree_deltas=(self.ownership == "b"),
-                                 emit_belongs_to=emit_belongs_to)
+                                 emit_belongs_to=emit_belongs_to,
+                                 forward_on_arrival=engine_config.get("hub_forward_match", True))
         self.engine = self.node.engine
         self.site_of_camera = topology.site_of_camera
         self.site_owned_matches = {}     # (min, max) tracklet pair -> owning site_id

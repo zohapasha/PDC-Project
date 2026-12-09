@@ -41,6 +41,12 @@ class GenConfig:
     walk_in: tuple = (5.0, 40.0)     # indoor corridor walking time range (s)
     walk_out: tuple = (60.0, 300.0)  # outdoor path walking time range (s)
     walk_slack: tuple = (1.0, 1.4)   # actual / minimum walking time
+    # Faster walkers (revision plan 10.4): this share of people walk *faster* than the
+    # minimum walking time the constraints assume, by an actual/minimum ratio drawn from
+    # fast_walker_slack. Their true transitions violate the constraint unless a margin
+    # covers them. Drawn from a separate generator: with 0 the stream is unchanged.
+    fast_walker_frac: float = 0.0
+    fast_walker_slack: tuple = (0.7, 0.95)
     dwell_mean: float = 10.0
     dwell_max: float = 120.0
     rest_prob: float = 0.5
@@ -50,7 +56,14 @@ class GenConfig:
     seed: int = 0
 
     def cache_key(self) -> str:
-        return hashlib.sha1(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()[:12]
+        settings = asdict(self)
+        for name, default in _KEY_OPTIONAL_DEFAULTS.items():   # added later: keep old keys
+            if settings[name] == default:
+                del settings[name]
+        return hashlib.sha1(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:12]
+
+
+_KEY_OPTIONAL_DEFAULTS = {"fast_walker_frac": 0.0, "fast_walker_slack": (0.7, 0.95)}
 
 
 @dataclass
@@ -208,6 +221,9 @@ def generate(config: GenConfig) -> Stream:
     rest_log_mean = np.log(config.rest_mean) - 0.125
 
     visits = []   # (person_id, camera_id, start_time, end_time)
+    fast_rng = np.random.default_rng([config.seed, 7777])
+    is_fast_walker = (fast_rng.random(config.n_people) < config.fast_walker_frac
+                      if config.fast_walker_frac > 0 else np.zeros(config.n_people, bool))
     for person_id in range(config.n_people):
         home_building = int(rng.integers(0, n_buildings))
         current_camera = int(rng.choice([camera for camera in cameras_of_building[home_building]
@@ -233,7 +249,10 @@ def generate(config: GenConfig) -> Stream:
                 if step_walk_time == 0.0:   # overlapping view: appears while still visible
                     visit_start = last_start + float(rng.uniform(0.2, 0.8)) * last_dwell
                 else:
-                    visit_start = free_at + step_walk_time * float(rng.uniform(*config.walk_slack))
+                    slack = float(rng.uniform(*config.walk_slack))
+                    if is_fast_walker[person_id]:
+                        slack = float(fast_rng.uniform(*config.fast_walker_slack))
+                    visit_start = free_at + step_walk_time * slack
                 visit_end = visit_start + dwell
                 visits.append((person_id, next_camera, visit_start, visit_end))
                 free_at = max(free_at, visit_end)

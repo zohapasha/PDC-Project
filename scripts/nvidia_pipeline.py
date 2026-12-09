@@ -189,6 +189,11 @@ if __name__ == "__main__":
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
     parser.add_argument("--e1_scenes", default="scene_061,scene_062,scene_063,scene_064")
     parser.add_argument("--e1_sites", type=int, default=2)
+    parser.add_argument("--margins", default="",
+                        help="walking-time margin check (revision plan 10.4), e.g. "
+                             "0,0.05,0.1,0.2,0.3: per E1 scene, re-estimate the topology with "
+                             "each margin, count true test transitions it would block, and "
+                             "rerun E1 with tau frozen from the default split")
     parser.add_argument("--e4_scenes", default="scene_071,scene_072,scene_073,scene_074",
                         help="scenes forming the E4 campus (one building each); '' to skip E4")
     parser.add_argument("--e4_sites", default="1,2,4")
@@ -245,6 +250,29 @@ if __name__ == "__main__":
             scene_results = pd.read_csv(f"results/{name}.csv")
             scene_results["scene"] = scene
             scene_results.to_csv(f"results/{name}.csv", index=False)
+        margins = [float(value) for value in args.margins.split(",") if value]
+        if margins:
+            margin_rows = []
+            for margin in margins:
+                margin_summary = tracklets.build_split_streams(
+                    tracklet_table, vectors, provisional_vectors, fps, n_cameras, site_of_camera,
+                    os.path.join(args.artifacts_dir, f"{scene}_s{args.e1_sites}_m{margin:g}"),
+                    log=log, margin=margin)
+                name = f"real_nvidia_marginrun_{scene}_m{margin:g}"
+                if os.path.exists(f"results/{name}.csv"):
+                    os.remove(f"results/{name}.csv")
+                run_config(write_config(name, {"experiment": "e1",
+                                               "stream": margin_summary["test_path"],
+                                               "engine": engine_overrides, "name": name}), [0])
+                margin_results = pd.read_csv(f"results/{name}.csv")
+                for key in ("margin", "test_n_transitions", "test_n_violating",
+                            "test_frac_violating", "test_min_gap_ratio", "D_finite_median_s"):
+                    margin_results[key] = margin_summary[key]
+                margin_results["scene"] = scene
+                margin_rows.append(margin_results)
+                log(f"   margin {margin:g}: {margin_summary['test_n_violating']} of "
+                    f"{margin_summary['test_n_transitions']} true test transitions blocked")
+            pd.concat(margin_rows).to_csv(f"results/real_nvidia_margin_{scene}.csv", index=False)
         log(f"   {scene} done")
 
     # ------------------------------------------------------------- E4 campus of scenes
@@ -314,6 +342,7 @@ if __name__ == "__main__":
     save_profile()
     e1_results = concat_csvs("results/real_nvidia_e1_scene_*.csv", "results/real_nvidia_e1.csv")
     concat_csvs("results/real_nvidia_e5_scene_*.csv", "results/real_nvidia_e5.csv")
+    concat_csvs("results/real_nvidia_margin_scene_*.csv", "results/real_nvidia_margin.csv")
     if e1_results is not None:
         write_e1_table(e1_results, "results/tables/real_nvidia_e1.md")
     log("pipeline finished")

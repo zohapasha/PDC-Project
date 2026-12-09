@@ -92,6 +92,29 @@ def violations(partition: dict, visit_of_tracklet: dict, checker: ConstraintChec
     return n_infeasible
 
 
+def transition_violations(camera_ids, start_times, end_times, gt_person_ids, topology) -> dict:
+    """True transitions the constraints would block (revision plan 10.4). For each GT person,
+    consecutive tracklets (by start time) on two cameras outside one overlap group whose gap
+    is shorter than the walking time the constraints assume. Any such pair makes the true
+    person infeasible, so the method can never join it."""
+    camera_ids, gt_person_ids = np.asarray(camera_ids), np.asarray(gt_person_ids)
+    start_times, end_times = np.asarray(start_times, float), np.asarray(end_times, float)
+    order = np.lexsort((start_times, gt_person_ids))
+    same_person = gt_person_ids[order[1:]] == gt_person_ids[order[:-1]]
+    earlier, later = order[:-1][same_person], order[1:][same_person]
+    camera_a, camera_b = camera_ids[earlier], camera_ids[later]
+    group = np.asarray(topology.overlap_group_of_camera)
+    relevant = (camera_a != camera_b) & (group[camera_a] != group[camera_b])
+    gap = start_times[later] - end_times[earlier]
+    needed = np.asarray(topology.walk_time)[camera_a, camera_b]
+    violating = relevant & (gap < needed - 1e-6)
+    n_relevant = int(relevant.sum())
+    ratio = gap[violating] / needed[violating]
+    return {"n_transitions": n_relevant, "n_violating": int(violating.sum()),
+            "frac_violating": float(violating.sum() / n_relevant) if n_relevant else 0.0,
+            "min_gap_ratio": float(ratio.min()) if len(ratio) else float("nan")}
+
+
 def agreement(partition_a: dict, partition_b: dict) -> float:
     """Pairwise F1 between two predicted partitions over their common tracklets."""
     common_tracklets = [tracklet_id for tracklet_id in partition_a if tracklet_id in partition_b]

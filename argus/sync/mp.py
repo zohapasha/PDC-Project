@@ -31,6 +31,10 @@ Optional features (all off by default; the defaults reproduce the earlier runtim
   pin_cores=True                           : each process pinned to its own core.
   return_state=True                        : hub and site objects are returned (pickled)
       for invariant checks at quiescence.
+  mode="central_mt", n_shards=N            : CEN-MT (plan 6.2). Sites forward everything as
+      in B5; the hub dispatches each tracklet / revision to N matcher-shard processes and
+      applies the candidates when all N have replied (argus/sync/sharded.py). The e2e
+      latency of an event ends when its candidates are applied.
 """
 from __future__ import annotations
 
@@ -57,6 +61,7 @@ _HUB_SPLIT_REQUEST = -2       # hub -> site: [-2, tracklet_a, tracklet_b(, versi
 _HUB_FINISH = -3              # hub -> site: hub has everything; exit
 _HUB_ACK = -4                 # hub -> site: [-4, seq] frames up to seq are durable at the hub
 _HUB_RESYNC = -5              # hub -> site: [-5, seq] restarted hub; resend frames after seq
+_SHARD_REPLY = -6             # shard -> hub header: [-6]; frame 1 = msgpack reply
 _SPLIT_REPLY_EVENT = 2        # event type in the instrumentation frame of a SplitRequest reply
 
 _BLAS_THREAD_ENV_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
@@ -64,7 +69,7 @@ _BLAS_THREAD_ENV_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THR
 
 # hub CPU categories (revision plan 9.4)
 HUB_CATEGORIES = ("decode", "record", "border_matching", "site_match_add", "site_match_del",
-                  "split_ack", "split_send", "snapshot", "other")
+                  "split_ack", "split_send", "snapshot", "shard_dispatch", "shard_apply", "other")
 
 
 def _address(port):
@@ -284,9 +289,18 @@ def _hub_main(n_sites, topology_json, engine_config, mode, base_port, ready_even
             hub, applied, sites_ended = pickle.load(file)
         for receiver, value in zip(receivers, applied):
             receiver.reset_to(value)
+    elif mode == "central_mt":
+        from .sharded import ShardedHub
+        hub = ShardedHub(topology, engine_config, options["n_shards"])
     else:
         hub = (Hub(topology, engine_config) if mode == "two_level"
                else CentralHub(topology, engine_config))
+    shard_sockets = []
+    for shard_id in range(options.get("n_shards", 0) if mode == "central_mt" else 0):
+        shard_socket = zmq_context.socket(zmq.PUSH)
+        shard_socket.setsockopt(zmq.SNDHWM, 0)
+        shard_socket.connect(_address(base_port + _SITE_PORT_OFFSET + n_sites + shard_id))
+        shard_sockets.append(shard_socket)
     site_sockets = []
     for site_id in range(n_sites):
         site_socket = zmq_context.socket(zmq.PUSH)
@@ -347,6 +361,20 @@ def _hub_main(n_sites, topology_json, engine_config, mode, base_port, ready_even
             first_message_ns = clock_ns()
         if event_type == _SPLIT_REPLY_EVENT and not versioned:
             outstanding_split_requests -= 1
+        if shard_sockets:                           # CEN-MT: dispatch, apply on replies
+            for packed in packed_messages:
+                start = clock_ns()
+                message = unpack(packed)
+                decoded = clock_ns()
+                category_ns["decode"] += decoded - start
+                shard_message = hub.handle(message, tag=(arrival_ns, event_type))
+                if shard_message is not None:
+                    packed_shard_message = msgpack.packb(shard_message)
+                    for shard_socket in shard_sockets:
+                        shard_socket.send(packed_shard_message)
+                category_ns["shard_dispatch"] += clock_ns() - decoded
+            n_messages += len(packed_messages)
+            return
         for packed in packed_messages:
             start = clock_ns()
             message = unpack(packed)
@@ -373,9 +401,19 @@ def _hub_main(n_sites, topology_json, engine_config, mode, base_port, ready_even
             applied_ns = clock_ns()
             latencies.append((applied_ns - arrival_ns, event_type, applied_ns))
 
+    def apply_shard_reply(raw_reply):
+        start = clock_ns()
+        tag = hub.on_reply(msgpack.unpackb(raw_reply))
+        applied_ns = clock_ns()
+        category_ns["shard_apply"] += applied_ns - start
+        if tag is not None:
+            latencies.append((applied_ns - tag[0], tag[1], applied_ns))
+
     def busy():
         if len(sites_ended) < n_sites:
             return True
+        if shard_sockets:
+            return hub.busy()
         if versioned and mode == "two_level":
             return bool(hub.pending_splits)
         return outstanding_split_requests > 0
@@ -388,7 +426,9 @@ def _hub_main(n_sites, topology_json, engine_config, mode, base_port, ready_even
             continue
         frames = pull_socket.recv_multipart()
         header = msgpack.unpackb(frames[0])
-        if reliable:                                # header = [..., site_id, seq]
+        if header[0] == _SHARD_REPLY:
+            apply_shard_reply(frames[1])
+        elif reliable:                                # header = [..., site_id, seq]
             site_id, seq = header[-2], header[-1]
             duplicates_before = receivers[site_id].n_duplicates
             ready = receivers[site_id].receive(seq, (header[:-2], frames[1:]))
@@ -399,6 +439,8 @@ def _hub_main(n_sites, topology_json, engine_config, mode, base_port, ready_even
             apply_frame(header, frames[1:])
     for outbound in site_sockets:
         outbound.send(msgpack.packb([_HUB_FINISH]))
+    for shard_socket in shard_sockets:
+        shard_socket.send(msgpack.packb([_HUB_FINISH]))
     end_ns = clock_ns()
     wall_seconds = time.perf_counter() - wall_start
     engine = hub.engine
@@ -420,6 +462,48 @@ def _hub_main(n_sites, topology_json, engine_config, mode, base_port, ready_even
     for outbound in site_sockets:
         outbound.close()
         outbound.socket.close(linger=-1)
+    for shard_socket in shard_sockets:
+        shard_socket.close(linger=-1)
+    pull_socket.close()
+    zmq_context.term()
+
+
+# ======================================================================== shard
+def _shard_main(shard_id, n_shards, n_sites, topology_json, engine_config, base_port,
+                ready_event, start_event, result_queue, options):
+    """CEN-MT matcher shard: answers every tracklet against its share of stored tracklets."""
+    import psutil
+    import zmq
+    from ..common.topology import Topology
+    from .sharded import MatcherShard
+    _pin(options.get("cores", {}).get(f"shard{shard_id}"))
+    topology = Topology.from_json(topology_json)
+    shard = MatcherShard(topology, engine_config, shard_id, n_shards)
+    zmq_context = zmq.Context()
+    pull_socket = zmq_context.socket(zmq.PULL)
+    pull_socket.bind(_address(base_port + _SITE_PORT_OFFSET + n_sites + shard_id))
+    push_socket = zmq_context.socket(zmq.PUSH)
+    push_socket.setsockopt(zmq.SNDHWM, 0)
+    push_socket.connect(_address(base_port + _HUB_PORT_OFFSET))
+    rss_sampler = _PeakRssSampler()
+    process = psutil.Process()
+    ready_event.set()
+    start_event.wait()
+    cpu_start, wall_start = _cpu_seconds(process), time.perf_counter()
+    reply_header = msgpack.packb([_SHARD_REPLY])
+    n_requests = 0
+    while True:
+        message = msgpack.unpackb(pull_socket.recv())
+        if message[0] == _HUB_FINISH:
+            break
+        push_socket.send_multipart([reply_header, msgpack.packb(shard.handle(message))])
+        n_requests += 1
+    result_queue.put(("shard", {"shard_id": shard_id, "n_requests": n_requests,
+                                "n_scored": shard.matcher.n_scored,
+                                "cpu_seconds": _cpu_seconds(process) - cpu_start,
+                                "wall_seconds": time.perf_counter() - wall_start,
+                                "peak_rss_bytes": rss_sampler.stop()}))
+    push_socket.close(linger=-1)
     pull_socket.close()
     zmq_context.term()
 
@@ -492,10 +576,11 @@ def _report_errors(target, result_queue, *args):
 
 
 # ======================================================================== driver
-def _core_plan(n_sites):
-    """hub, sites, player each on its own core, leaving core 0 to the OS (plan 9.3)."""
+def _core_plan(n_sites, n_shards=0):
+    """hub, sites, shards, player each on its own core, leaving core 0 to the OS (plan 9.3)."""
     n_cores = os.cpu_count() or 1
-    names = ["hub"] + [f"site{k}" for k in range(n_sites)] + ["player"]
+    names = (["hub"] + [f"site{k}" for k in range(n_sites)]
+             + [f"shard{k}" for k in range(n_shards)] + ["player"])
     if len(names) + 1 > n_cores:
         return {}
     return {name: 1 + i for i, name in enumerate(names)}
@@ -506,8 +591,9 @@ def run_mp(stream_path: str, topology, engine_config: dict, mode: str = "two_lev
            blas_threads: int | None = None, delay: str | None = None, delivery_seed: int = 0,
            reliable: bool = False, snapshot_every: float = 5.0, crash_at: float | None = None,
            outage: float = 5.0, pin_cores: bool = False, warmup: float = 0.0,
-           return_state: bool = False, snapshot_dir: str | None = None) -> dict:
-    """mode: 'two_level' (ours) or 'central' (B5). speed=None replays as fast as possible
+           return_state: bool = False, snapshot_dir: str | None = None,
+           n_shards: int = 2) -> dict:
+    """mode: 'two_level' (ours), 'central' (B5) or 'central_mt' (CEN-MT, n_shards matchers). speed=None replays as fast as possible
     (max throughput); speed=k replays k x real time (latency at a given load).
     blas_threads=k caps the BLAS/OpenMP threads of every child process (the children are
     spawned, so they read the environment when they import numpy). On a machine with few
@@ -516,6 +602,9 @@ def run_mp(stream_path: str, topology, engine_config: dict, mode: str = "two_lev
     See the module docstring for delay / reliable / crash_at / pin_cores / warmup."""
     if crash_at is not None and not (reliable and engine_config.get("versioned_splits")):
         raise ValueError("crash_at needs reliable=True and versioned_splits")
+    if mode == "central_mt" and reliable:
+        raise ValueError("central_mt runs without the reliable channel layer")
+    n_shards = n_shards if mode == "central_mt" else 0
     mp_context = mp.get_context("spawn")
     base_port = base_port or (20000 + (os.getpid() * 7 + int(time.time())) % 20000)
     n_sites = topology.n_sites
@@ -530,8 +619,9 @@ def run_mp(stream_path: str, topology, engine_config: dict, mode: str = "two_lev
     options = {"delay": delay, "delivery_seed": delivery_seed, "reliable": reliable,
                "snapshot_every": snapshot_every, "snapshot_path": snapshot_path,
                "return_state": return_state, "warmup": warmup,
-               "cores": _core_plan(n_sites) if pin_cores else {}}
-    ready_events = [mp_context.Event() for _ in range(n_sites + 2)]   # hub, sites..., player
+               "cores": _core_plan(n_sites, n_shards) if pin_cores else {},
+               "n_shards": n_shards}
+    ready_events = [mp_context.Event() for _ in range(n_sites + n_shards + 2)]  # hub, sites, shards, player
     hub_args = (n_sites, topology_json, engine_config, mode, base_port)
     processes = [mp_context.Process(target=_report_errors, name="hub", args=(
         _hub_main, result_queue, *hub_args, ready_events[0], start_event, result_queue, options))]
@@ -539,6 +629,10 @@ def run_mp(stream_path: str, topology, engine_config: dict, mode: str = "two_lev
         processes.append(mp_context.Process(target=_report_errors, name=f"site{site_id}", args=(
             _site_main, result_queue, site_id, topology_json, engine_config, mode, base_port,
             ready_events[1 + site_id], start_event, result_queue, options)))
+    for shard_id in range(n_shards):
+        processes.append(mp_context.Process(target=_report_errors, name=f"shard{shard_id}", args=(
+            _shard_main, result_queue, shard_id, n_shards, n_sites, topology_json, engine_config,
+            base_port, ready_events[1 + n_sites + shard_id], start_event, result_queue, options)))
     processes.append(mp_context.Process(target=_report_errors, name="player", args=(
         _player_main, result_queue, stream_path, topology_json, base_port, speed,
         ready_events[-1], start_event, result_queue, options)))
@@ -559,7 +653,7 @@ def run_mp(stream_path: str, topology, engine_config: dict, mode: str = "two_lev
                 raise RuntimeError("process failed to become ready")
         time.sleep(0.5)                             # let zmq connections settle
         start_event.set()
-        results = {"sites": []}
+        results = {"sites": [], "shards": []}
         crash_info = None
         if crash_at is not None:
             crash_info = _crash_and_restart(processes, mp_context, hub_args, start_event,
@@ -573,7 +667,8 @@ def run_mp(stream_path: str, topology, engine_config: dict, mode: str = "two_lev
                 os.environ[name] = value
     deadline = time.time() + timeout
     try:
-        while len(results["sites"]) < n_sites or "hub" not in results or "player" not in results:
+        while (len(results["sites"]) < n_sites or len(results["shards"]) < n_shards
+               or "hub" not in results or "player" not in results):
             try:
                 kind, result = result_queue.get(timeout=max(1.0, deadline - time.time()))
             except queue_module.Empty:
@@ -582,8 +677,8 @@ def run_mp(stream_path: str, topology, engine_config: dict, mode: str = "two_lev
                                    f"{sorted(k for k in results if results[k])}, alive={alive}")
             if kind == "error":
                 raise RuntimeError("child process failed: " + result)
-            if kind == "site":
-                results["sites"].append(result)
+            if kind in ("site", "shard"):
+                results[kind + "s"].append(result)
             else:
                 results[kind] = result
         for process in processes:

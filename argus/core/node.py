@@ -13,7 +13,11 @@ _PRUNE_EVERY = 256       # prune the matcher every this many matched tracklets (
 class IdentityNode:
     def __init__(self, topology: Topology, engine_config: dict, match_camera_ids=None,
                  cross_site_only=False, mode: str = "full", emit_tree_deltas: bool = False,
-                 emit_belongs_to: bool = False, log_ops: bool = True):
+                 emit_belongs_to: bool = False, log_ops: bool = True,
+                 forward_on_arrival: bool = False):
+        """forward_on_arrival: also match a new tracklet against already-stored *later*
+        tracklets. Needed at the hub when sites' frames arrive with skew (a late frame's
+        partner may already be there); with in-order arrival it finds nothing."""
         self.engine = IdentityEngine(topology, engine_config["tau_accept"],
                                      engine_config["tau_keep"], mode=mode,
                                      emit_tree_deltas=emit_tree_deltas,
@@ -22,6 +26,7 @@ class IdentityNode:
                                camera_ids=match_camera_ids, cross_site_only=cross_site_only,
                                max_walk_time=engine_config.get("max_walk_time", 600.0))
         self.is_site_owned_match = None          # hub: predicate for site-owned matches
+        self.forward_on_arrival = forward_on_arrival
         self.max_tracklet_duration = 1.0
         self._n_matched_tracklets = 0
         self.n_candidates_total = 0              # candidates (score >= tau_keep) of new tracklets
@@ -36,6 +41,10 @@ class IdentityNode:
             return
         candidates = matcher.candidates(camera_id, start_time, vector)
         matcher.add(tracklet_id, camera_id, start_time, end_time, vector)
+        if self.forward_on_arrival:
+            later = matcher.forward_candidates(tracklet_id, vector)
+            if later:
+                candidates = sorted(candidates + later, key=lambda candidate: -candidate[1])
         self.n_candidates_total += len(candidates)
         if len(candidates) > self.max_candidates:
             self.max_candidates = len(candidates)

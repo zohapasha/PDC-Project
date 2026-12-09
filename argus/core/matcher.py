@@ -170,9 +170,13 @@ class Matcher:
         candidates.sort(key=lambda candidate: -candidate[1])
         return candidates
 
-    def forward_candidates(self, tracklet_id, vector, exclude=None):
-        """Later tracklets whose window contains `tracklet_id` (used after a score revision)."""
-        camera_id, _, end_time = self.metadata(tracklet_id)
+    def forward_candidates(self, tracklet_id, vector, exclude=None, camera_id=None,
+                           end_time=None):
+        """Later tracklets whose window contains `tracklet_id` (used after a score revision).
+        camera_id/end_time: give them when this matcher does not store the tracklet (a
+        matcher shard that only stores a share of the tracklets)."""
+        if camera_id is None:
+            camera_id, _, end_time = self.metadata(tracklet_id)
         source_sites = self.source_sites.get(camera_id)
         if not source_sites:
             return []

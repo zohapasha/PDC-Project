@@ -157,13 +157,16 @@ def choose_thresholds(train_stream: Stream, base_engine_config: dict,
 def build_split_streams(tracklet_table: pd.DataFrame, vectors: np.ndarray, provisional_vectors,
                         fps: float, n_cameras: int, site_of_camera, output_prefix: str,
                         train_frac: float = 0.5, center: bool = True,
-                        engine_config: dict | None = None, log=print) -> dict:
+                        engine_config: dict | None = None, log=print,
+                        margin: float = 0.1) -> dict:
     """Temporal train/test split -> <output_prefix>_train.parquet, <output_prefix>_test.parquet.
 
     Walking times and overlap groups are estimated on the training split only, features
     are centred with the training mean (OSNet outputs are non-negative after ReLU, which
     inflates every cosine), and tau_accept is chosen on train by pairwise F1 when
-    engine_config is given. Returns paths, the chosen tau, and topology statistics (the
+    engine_config is given. margin = walking-time safety margin of the estimate. Returns
+    paths, the chosen tau, topology statistics and, as a check of the margin (plan 10.4),
+    how many true test-split transitions are faster than the estimated walking time (the
     keys are stored in the profile JSON)."""
     assert len(vectors) == len(tracklet_table), "feature rows must align with the tracklet table"
     vectors = np.asarray(vectors, np.float32)
@@ -173,7 +176,8 @@ def build_split_streams(tracklet_table: pd.DataFrame, vectors: np.ndarray, provi
     cut_time = first_start + train_frac * (tracklet_table.end_time.max() - first_start)
     train_rows = np.nonzero(tracklet_table.end_time.to_numpy() <= cut_time)[0]
     test_rows = np.nonzero(tracklet_table.start_time.to_numpy() > cut_time)[0]
-    topology = estimate_topology(tracklet_table.iloc[train_rows], n_cameras, site_of_camera)
+    topology = estimate_topology(tracklet_table.iloc[train_rows], n_cameras, site_of_camera,
+                                 margin=margin)
     if center:
         train_mean = vectors[train_rows].mean(0)
 
@@ -191,7 +195,12 @@ def build_split_streams(tracklet_table: pd.DataFrame, vectors: np.ndarray, provi
                "n_sites": int(topology.n_sites),
                "n_border_cams": int(topology.is_border_camera.sum()),
                "D_finite_median_s": float(np.median(walk_time[is_finite_walk]))
-               if is_finite_walk.any() else 0.0}
+               if is_finite_walk.any() else 0.0, "margin": float(margin)}
+    from ..eval.metrics import transition_violations
+    test_table = tracklet_table.iloc[test_rows]
+    summary.update({f"test_{key}": value for key, value in transition_violations(
+        test_table.camera_id.to_numpy(), test_table.start_time.to_numpy(),
+        test_table.end_time.to_numpy(), test_table.gt_person_id.to_numpy(), topology).items()})
     for split_name, rows in (("train", train_rows), ("test", test_rows)):
         split_table = tracklet_table.iloc[rows].reset_index(drop=True)
         stream = to_stream(split_table, vectors[rows], topology, fps,

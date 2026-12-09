@@ -61,6 +61,13 @@ class Topology:
                         self.building_of_camera, self.is_entrance, self.site_of_building,
                         list(self.corridors), float(radius))
 
+    def with_walk_margin(self, margin: float) -> "Topology":
+        """Walking times shrunk by a safety margin, D' = D (1 - margin), as the real-data
+        estimate does (revision plan 10.4). Zero (overlap) and infinite entries stay."""
+        return Topology(self.n_cameras, self.walk_time * (1.0 - float(margin)),
+                        self.overlap_group_of_camera, self.building_of_camera, self.is_entrance,
+                        self.site_of_building, list(self.corridors), self.border_radius)
+
     # The JSON keys are a file format (saved next to every stream); they keep their
     # original short names so existing files still load.
     def to_json(self) -> str:
