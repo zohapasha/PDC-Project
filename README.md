@@ -21,53 +21,73 @@ python -m pytest -q                   # 26 tests, ~12k Hypothesis cases, ~1 min
 ## Reproduce every number and figure
 
 ```bash
-bash scripts/run_all.sh               # all experiments (5 seeds) + figures, ~2 h on 12 cores
+bash scripts/run_revision.sh          # every synthetic experiment (generator v2) + figures + tables, ~10 h on 12 cores
+bash scripts/run_all.sh               # original E1-E9 set (5 seeds) + figures
 # or one experiment at a time:
-python scripts/run_experiment.py configs/e1_accuracy.yaml --seeds 0-4 --jobs 5 --fresh
+python scripts/run_experiment.py configs/e1_accuracy.yaml --seeds 0-9 --jobs 10 --fresh
 python scripts/make_figures.py        # reads results/*.csv only -> results/figures/*.pdf, results/tables/
+python scripts/revision_tables.py     # revision tables -> results/tables/revision_*.md
+python scripts/run_nlpr.py            # NLPR_MCT trajectories with simulated re-ID
 python scripts/calibrate.py           # similarity histograms (add --real <train.parquet>)
 ```
 
-Each result row stores the seed, the config hash, the git commit (`nogit` until the
-repo has a commit), the CPU, core counts, RAM, and the Python version.
-Timed experiments (E2, E3, E4) always run seeds one after another; close other apps
-while they run. Untimed ones (E1, E5, E6, E7) run seeds in parallel.
+Each result row stores the seed, the config hash, the git commit, the CPU, core counts,
+RAM, and the Python version. Timed experiments (E2, E3, E4, E13, E16) and the ones that
+spawn processes (E12, E14, E16) run seeds one after another; close other apps and keep the
+machine from sleeping while they run. The rest run seeds in parallel. E8 needs a running
+Neo4j container (`docker start argus-neo4j`) and is not in `run_revision.sh`.
 
 | Config | Exp. | Claim | Output |
 |---|---|---|---|
-| `e1_accuracy.yaml`, `e1_accuracy_hard.yaml` | E1 accuracy | C1 | `tables/e1_*.{md,tex}` |
+| `e1_accuracy.yaml`, `e1_accuracy_hard.yaml` | E1 accuracy (10 seeds) | C1 | `tables/e1_*.{md,tex}`, `tables/revision_paired_stats.md` |
 | `e2_incremental.yaml` | E2 incremental vs full recompute | C2 | `fig_e2_incremental` |
 | `e3_corrections.yaml` | E3 cost of corrections vs B2 | C2 | `fig_e3_corrections`, `tables/e3_summary` |
-| `e4_weak.yaml`, `e4_strong.yaml` | E4 scaling with sites (multi-process) | C3 | `fig_e4_{weak,strong}` |
+| `e4_weak.yaml`, `e4_strong.yaml` | E4 scaling with sites (multi-process) | C3 | `fig_e4_{weak,strong}`, `tables/revision_cameras_supported.md` |
 | `e5_bytes.yaml` | E5 bytes to hub vs B5/B6 | C3 | `fig_e5_bytes` |
 | `e6_noise.yaml` | E6 re-ID noise sweep | C1, C2 | `fig_e6_noise` |
-| `e7_cross.yaml` | E7 cross-site movement, option (b) / (a) vs centralized | C3, C4 | `fig_e7_cross` |
-| `e8_neo4j.yaml` | E8 Neo4j sink throughput, stored graph = hub partition | C3 | `results/e8_neo4j.csv` |
-| `e9_radius.yaml`, `e9_radius_hard.yaml` | E9 hub matching radius: bytes vs accuracy | C1, C3 | `fig_e9_radius*` |
+| `e7_cross.yaml` | E7 cross-site movement, option (b) / (a) vs centralized (10 seeds) | C3, C4 | `fig_e7_cross` |
+| `e8_neo4j.yaml` | E8 Neo4j sink throughput, stored graph = hub partition | C3 | `tables/e8_neo4j` |
+| `e9_radius.yaml`, `e9_radius_hard.yaml` | E9 hub matching radius: bytes vs accuracy (10 seeds) | C1, C3 | `fig_e9_radius*`, `tables/revision_exposure.md` |
+| `e11_structure*.yaml` | E11 tree height, backup scans, candidates | C2 | `tables/revision_structure.md` |
+| `e12_concurrency*.yaml` | E12 accuracy and I1–I5 under concurrent delivery | C4 | `tables/revision_concurrency.md` |
+| `e13_freshness.yaml` | E13 ours vs FR-T (periodic recompute) vs NC | C2 | `tables/revision_freshness.md` |
+| `e14_outage.yaml` | E14 hub crash and restart from snapshot | C4 | `tables/revision_outage.md` |
+| `e15_walking*.yaml` | E15 faster walkers vs walking-time margin | C1 | `tables/revision_walking.md` |
+| `e16_efficiency.yaml` | E16 Tseq/Tpar, CEN-MT, hub CPU profile (10 reps, pinned) | C3 | `tables/revision_efficiency.md` |
 | `real_wildtrack.yaml` | E1 on WILDTRACK (OSNet features) | C1 | `tables/real_wildtrack` |
 
-## Headline results (synthetic, 5 seeds, mean; 12-core / 32 GB Windows machine, 2026-11-06)
+## Headline results (synthetic generator v2; E1/E7/E9 10 seeds, others 3–5; 12-core / 32 GB Windows machine, 2026-12-10)
 
-Two-level = site engines plus a hub (option b, SplitRequest) unless stated otherwise. Full tables are in `results/tables/`.
+Two-level = site engines plus a hub (option b, SplitRequest) unless stated otherwise. Full
+tables are in `results/tables/`; the paper-facing findings are in `docs/REVISION_STATUS.md`.
 
 | Exp | Result |
 |---|---|
-| E1 (medium, ~46k tracklets) | Ours pairwise F1 **0.941**, IDF1 0.926, **0 violations**. B1 offline 0.943, B3 no-correction 0.928, B4 no-constraints 0.896 with ~367 violations. Agreement with B1: 0.989. Two-level: option b 0.933, option a 0.921. |
-| E1 hard | Ours 0.891 vs B1 0.900, B3 0.868, B4 0.778. Two-level at the minimum-bytes radius: option b 0.827, option a 0.809. E9 shows this gap closing with a larger radius. |
-| E2 | Per-update latency at 200k tracklets: **3.7 ms mean / 8.6 ms p99**, growing slowly with graph size. One full recompute (B1) takes **14.3 s** and grows super-linearly. |
-| E3 | Corrections vs B2 (whole-person rebuild): p50 **0.18 vs 0.66 ms**, p99 **3.1 vs 21.8 ms**, 3.4× fewer vertex messages (201 vs 679), 16.5 vs 24.2 vertices touched, identical F1 (0.909). About 69% of deleted tree matches are repaired via a backup link. |
-| E4 weak (250 people/site) | Max throughput **3.3k → 6.7k → 7.7k ev/s** at 1 → 2 → 4 sites, then 5.9k at 8 sites because the hub saturates (CPU ≈ 1.0). B5 centralized *drops* from 5.4k to 1.2k ev/s. At fixed load (50× real time), p99 for ours stays at **1.7–9 ms**; B5 reaches **20 s** at 8 sites. |
-| E4 strong (2000 people, 32 cams) | **1.2k → 2.4k → 4.7k ev/s** (1 → 2 → 4 sites), 4.1k at 8 sites. B5 stays at 1.0–1.6k ev/s. At fixed load, p99 for ours is 2.4–5.3 ms vs 2.6–15 s for B5. SplitRequests are about 1.1–1.4k per run (~10 KB). |
-| E5 | Bytes to hub: ours **9.25 MiB** (SplitRequest 0.01 MiB), B5 25.8 MiB, B6 22–443 MiB (T = 30 s … 1 s), with 0.5–15 s staleness for B6. |
-| E6 | F1 stays at ≥ 0.92 up to σ = 0.7, then collapses for all methods (by σ = 0.9). Ours ≥ B3 ≥ B4 up to σ = 0.8. |
-| E7 | As p_cross goes from 0.05 to 0.5, agreement with centralized is 0.98 → 0.96 for option b and 0.98 → 0.94 for option a. Option b F1 is 0.916–0.943 vs centralized 0.919–0.954. |
-| E8 (Neo4j 5, batched UNWIND) | The stream produces 26 BelongsTo deltas/s (94k per run). The sink sustains **17k–40k deltas/s** (batch 500 → 20 000): 670–1500× headroom, flush p99 74–548 ms. The stored graph equals the hub partition in **5/5** runs. |
-| E9 (hub matching radius) | Normal: option b 0.933 → 0.941 F1 as bytes go from 9.2 to 26.8 MiB, matching centralized (0.941 at 25.8 MiB). Hard: 0.827 → 0.889 (centralized 0.891); 45 s radius gives 0.886 at 25.6 MiB vs 30.4 MiB centralized; 30 s gives 0.876 at 21.7 MiB. |
+| E1 (medium, ~46k tracklets) | Ours pairwise F1 **0.970**, IDF1 0.960, **0 violations**. B1 offline 0.973, B3 no-correction 0.958, B4 no-constraints 0.887 with ~34 violations. Agreement with B1: 0.995. Two-level: option b 0.958, option a 0.946. |
+| E1 hard | Ours 0.922 vs B1 0.930, B3 0.902, B4 0.772 (83 violations). Two-level at the minimum-bytes radius: option b 0.860, option a 0.842. E9 shows this gap closing with a larger radius. |
+| E2 | Per-update latency at 200k tracklets: **3.1 ms mean / 7.5 ms p99**, growing slowly with graph size. One full recompute (B1) takes **12.3 s** and grows super-linearly. |
+| E3 | Corrections vs B2 (whole-person rebuild): p50 **0.20 vs 0.74 ms**, p99 **3.8 vs 24.7 ms**, 3.2× fewer vertex messages (234 vs 744), 18.0 vs 26.7 vertices touched, identical F1 (0.941). About 63% of deleted tree matches are repaired via a backup link. |
+| E4 weak (250 people/site) | Max throughput **3.7k → 7.6k → 10.6k ev/s** at 1 → 2 → 4 sites, then 5.9k at 8 sites because the hub saturates. B5 centralized *drops* from 5.4k to 1.4k ev/s. At fixed load, p99 for ours stays at **1.4–2.8 ms**; B5 reaches **13 s** at 8 sites. |
+| E4 strong (2000 people, 32 cams) | **1.6k → 3.6k → 5.1k ev/s** (1 → 2 → 4 sites), 3.7k at 8 sites. B5 stays at 1.4–2.0k ev/s. At fixed load, p99 for ours is 2–8 ms vs 0.1–9.5 s for B5. |
+| E5 | Bytes to hub: ours **9.2 MiB** (SplitRequest 0.02 MiB), B5 26.0 MiB, B6 22–445 MiB (T = 30 s … 1 s), with 0.5–15 s staleness for B6. |
+| E6 | F1 stays at ≥ 0.95 up to σ = 0.7, then collapses for all methods (by σ = 0.9). Ours ≥ B3 ≥ B4 up to σ = 0.8. |
+| E7 | As p_cross goes from 0.05 to 0.5, agreement with centralized is 0.99 → 0.98 for option b and 0.99 → 0.96 for option a. Option b F1 is 0.958–0.960 vs centralized 0.962–0.975. |
+| E8 (Neo4j 5, batched UNWIND) | The stream produces 26 BelongsTo deltas/s (94k per run). The sink sustains **16k–40k deltas/s** (batch 500 → 20 000): 640–1540× headroom, flush p99 63–560 ms. The stored graph equals the hub partition in **5/5** runs. |
+| E9 (hub matching radius) | Normal: option b 0.958 → 0.971 as bytes go from 9.0 to 25.3 MiB (centralized 0.970 at 24.5 MiB). Hard: 0.860 → 0.922 (centralized 0.922); radius 45 s gives 0.918 at 24.6 MiB. |
+| E11 | Tree height after a merge grows with person size (median 1 at 2–4 tracklets, ~15 at 50–99; max 25). Median vertex messages per merge or correction: 2 at every graph size. |
+| E12 | At 50× real time, multi-process runs agree ≥ 0.999 with the deterministic run under every delay model; I1–I5 hold in all runs. At max speed the hub overloads and agreement drops to ~0.87 (invariants still hold). |
+| E13 | Ours: update p99 2.4 ms, F1 0.97. NC (no constraints): 0.89. FR-T: each recompute 0.4–1.8 s; T = 1 s is backlogged 21% of the time; T = 60 s is up to 60 s stale. |
+| E14 | Hub killed at 40% and restarted from a 5 s snapshot after 5 s: all runs complete, I1–I5 hold, F1 0.951 vs 0.957, catch-up 1.4 s. |
+| E15 | 20% faster walkers cut F1 0.97 → 0.83 at margin 0; margin 0.3 restores 0.964. Each 0.1 of margin costs ~0.003 F1 when nobody is faster. |
+| E16 | At 4 sites ours runs in 6.9 s vs 14.6 s sequential (2.1×; 4.1× vs one central instance), 5.6k ev/s; B5 and CEN-MT stay at 1.5–2.9k ev/s. At 8 sites the hub is 100% busy, 90% of it on border matching. |
 | Real: WILDTRACK test (671 tracklets, 125 people) | Ours F1 0.314 / IDF1 0.540, 0 violations; B1 0.315; B3 0.305; B4 0.034 with 12 violations; two-level b 0.316 (agreement 0.994). Low absolute accuracy because association is appearance-only (see below). |
+| Real: NLPR_MCT (simulated re-ID) | Ours within ±0.016 of B1 on all 4 subsets; 0 violations vs 1–4 for B4. Margin 0 blocks 10–13% of true transitions; 0.2 blocks ≤ 1.5% (`tables/real_nlpr.md`). |
 
-Limits to report: the hub saturates beyond about 4 sites (E4). At the minimum-bytes radius the
-two-level design loses accuracy compared with centralized in the hard setting (E1-hard). Buying it
-back costs bytes (E9). Absolute accuracy on WILDTRACK is low.
+Limits to report: the hub saturates beyond about 4 sites (E4, E16). At the minimum-bytes
+radius the two-level design loses accuracy compared with centralized, significantly in both
+settings at 10 seeds (E1, E9). Buying it back costs bytes and exposure (E9). Overload at
+max speed makes multi-process results order-dependent (E12). Absolute accuracy on WILDTRACK
+is low.
 
 ## Layout
 
@@ -306,18 +326,45 @@ At 20× real time (about 1,240 ev/s offered), neither method keeps up with 1 sit
 sites, the machine runs 6 processes on 4 vCPUs, so the 4-site numbers are a lower bound.
 Full tables: `results/tables/real_nvidia_e1.md`, `results/tables/real_nvidia_campus.md`.
 
+### Revision run (Kaggle T4, 2026-12-10, scenes 061–070)
+
+`python kaggle-run/build.py revision` re-extracts features and runs E1, E5, E11, E12 and a
+walking-time margin sweep per scene (`results/real_nvidia_{e1,e5,e11,e12,margin}.csv`,
+`results/real_nvidia_profile.json`).
+- E1 is unchanged from the November run (ours 0.738, B1 0.729, B3 0.653).
+- Overlap closure adds pairs in every scene: 8–24 detected → 24–45 after closure.
+- E12: multi-process runs agree 0.978–0.982 with the deterministic run. I1–I5 hold in
+  every run, with 0 violations.
+- E11: max tree height 23, max vertex depth 15, 81% of cuts repaired by a backup link.
+- Margin: 1.9% of true test transitions are blocked at margin 0 and 1.1% at 0.1–0.3.
+  F1 is flat (0.738).
+
+## Real data: NLPR_MCT (real trajectories, simulated re-ID)
+
+`python scripts/run_nlpr.py` downloads the NLPR_MCT ground truth (subsets 1–4, 3–5
+non-overlapping cameras). It keeps the real tracklets, times and walking times, and draws
+appearance vectors from the synthetic normal and hard models, with 5 seeds each. The
+split is temporal 50/50, and walking times and tau come from train. Results are in
+`results/tables/real_nlpr.md`.
+- Ours is within ±0.016 of B1 and has 0 violations (B4: 1–4).
+- B4 beats ours only on subset 4 normal (0.960 vs 0.924).
+- At margin 0, 10–13% of real test transitions are faster than the train estimate. A
+  margin of 0.1–0.2 brings that to ≤ 3%. On subset 4 normal, ours goes 0.924 → 0.970 at
+  margin 0.2.
+
 ## Limitations to state in the paper
 
 - Python implementation on one machine. Sites and hub are separate processes over ZeroMQ, but there is no real network: we did not use `tc netem` delay or loss.
 - GT tracklets, not tracker output.
-- The hub processes metadata for every tracklet, so it saturates at about 4 sites (E4; hub CPU ≈ 1.0). Values slightly above 1.0 are BLAS threads.
-- Greedy online decisions (agreement with offline ≈ 0.99 normal, 0.98 hard).
-- Two-level vs centralized accuracy is a bytes trade-off (E9). At the cheapest radius, the hard setting loses 0.06 F1.
+- The hub processes metadata for every tracklet, so it saturates at about 4 sites (E4, E16; hub CPU ≈ 1.0, 90% border matching at 8 sites). Values slightly above 1.0 are BLAS threads.
+- Greedy online decisions (agreement with offline ≈ 0.995 normal, 0.98 hard).
+- Two-level vs centralized accuracy is a bytes trade-off (E9). At the cheapest radius, the hard setting loses 0.06 F1 and the normal setting 0.012.
 - Real data:
   - WILDTRACK is small (2 × 100 s, 7 overlapping cameras) and appearance-only.
   - NVIDIA MTMC 2024 is rendered (synthetic people in indoor scenes), with heavily
     overlapping cameras inside each building. Its "campus" combines independent scenes,
     so it has no movement between buildings.
-  - MTMMC (a real multi-building campus with real walking times) is pending access.
+  - MTMMC (a real multi-building campus with real walking times) was not obtained in time;
+    NLPR_MCT gives real trajectories and walking times but simulated appearance.
   - Real-data E4 ran on a 4-vCPU Kaggle machine; the 12-core synthetic E4 remains the
     main scaling evidence.

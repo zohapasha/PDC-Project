@@ -6,54 +6,54 @@
 
 | Comparison (A − B) | n | Mean Δ F1 | 95% CI (t) | CI excludes 0 | Wilcoxon p | A better |
 |---|---|---|---|---|---|---|
-| ours − B1_offline | 5 | -0.0028 | ± 0.0014 | **yes** | 0.062 | 0/5 |
-| ours − B3_no_correction | 5 | +0.0122 | ± 0.0045 | **yes** | 0.062 | 5/5 |
-| ours − B4_no_constraints | 5 | +0.0450 | ± 0.0399 | **yes** | 0.125 | 4/5 |
-| ours_two_level − ours | 5 | -0.0077 | ± 0.0084 | no | 0.125 | 1/5 |
-| ours_two_level − ours_two_level_a | 5 | +0.0118 | ± 0.0052 | **yes** | 0.062 | 5/5 |
+| ours − B1_offline | 10 | -0.0023 | ± 0.0008 | **yes** | 0.002 | 0/10 |
+| ours − B3_no_correction | 10 | +0.0117 | ± 0.0014 | **yes** | 0.002 | 10/10 |
+| ours − B4_no_constraints | 10 | +0.0830 | ± 0.0044 | **yes** | 0.002 | 10/10 |
+| ours_two_level − ours | 10 | -0.0119 | ± 0.0029 | **yes** | 0.002 | 0/10 |
+| ours_two_level − ours_two_level_a | 10 | +0.0121 | ± 0.0023 | **yes** | 0.002 | 10/10 |
 
 ## E1 hard
 
 | Comparison (A − B) | n | Mean Δ F1 | 95% CI (t) | CI excludes 0 | Wilcoxon p | A better |
 |---|---|---|---|---|---|---|
-| ours − B1_offline | 5 | -0.0096 | ± 0.0021 | **yes** | 0.062 | 0/5 |
-| ours − B3_no_correction | 5 | +0.0222 | ± 0.0095 | **yes** | 0.062 | 5/5 |
-| ours − B4_no_constraints | 5 | +0.1131 | ± 0.0336 | **yes** | 0.062 | 5/5 |
-| ours_two_level − ours | 5 | -0.0640 | ± 0.0210 | **yes** | 0.062 | 0/5 |
-| ours_two_level − ours_two_level_a | 5 | +0.0176 | ± 0.0035 | **yes** | 0.062 | 5/5 |
+| ours − B1_offline | 10 | -0.0088 | ± 0.0013 | **yes** | 0.002 | 0/10 |
+| ours − B3_no_correction | 10 | +0.0197 | ± 0.0029 | **yes** | 0.002 | 10/10 |
+| ours − B4_no_constraints | 10 | +0.1500 | ± 0.0045 | **yes** | 0.002 | 10/10 |
+| ours_two_level − ours | 10 | -0.0613 | ± 0.0101 | **yes** | 0.002 | 0/10 |
+| ours_two_level − ours_two_level_a | 10 | +0.0181 | ± 0.0033 | **yes** | 0.002 | 10/10 |
 
 ## E9 normal: two-level (b) at each radius − centralized
 
 | Comparison (A − B) | n | Mean Δ F1 | 95% CI (t) | CI excludes 0 | Wilcoxon p | A better |
 |---|---|---|---|---|---|---|
-| radius 0 s | 5 | -0.0077 | ± 0.0084 | no | 0.125 | 1/5 |
-| radius 10 s | 5 | -0.0059 | ± 0.0086 | no | 0.188 | 1/5 |
-| radius 20 s | 5 | -0.0051 | ± 0.0063 | no | 0.125 | 1/5 |
-| radius 30 s | 5 | -0.0034 | ± 0.0047 | no | 0.062 | 0/5 |
-| radius 45 s | 5 | -0.0001 | ± 0.0022 | no | 1.000 | 3/5 |
-| radius all cameras | 5 | +0.0007 | ± 0.0012 | no | 0.188 | 4/5 |
+| radius 0 s | 10 | -0.0119 | ± 0.0029 | **yes** | 0.002 | 0/10 |
+| radius 10 s | 10 | -0.0107 | ± 0.0034 | **yes** | 0.002 | 0/10 |
+| radius 20 s | 10 | -0.0066 | ± 0.0024 | **yes** | 0.002 | 0/10 |
+| radius 30 s | 10 | -0.0037 | ± 0.0020 | **yes** | 0.004 | 1/10 |
+| radius 45 s | 10 | -0.0011 | ± 0.0013 | no | 0.105 | 3/10 |
+| radius all cameras | 10 | +0.0008 | ± 0.0004 | **yes** | 0.002 | 10/10 |
 
 ## E9 hard: two-level (b) at each radius − centralized
 
 | Comparison (A − B) | n | Mean Δ F1 | 95% CI (t) | CI excludes 0 | Wilcoxon p | A better |
 |---|---|---|---|---|---|---|
-| radius 0 s | 5 | -0.0640 | ± 0.0210 | **yes** | 0.062 | 0/5 |
-| radius 10 s | 5 | -0.0476 | ± 0.0270 | **yes** | 0.062 | 0/5 |
-| radius 20 s | 5 | -0.0279 | ± 0.0237 | **yes** | 0.062 | 0/5 |
-| radius 30 s | 5 | -0.0150 | ± 0.0133 | **yes** | 0.062 | 0/5 |
-| radius 45 s | 5 | -0.0047 | ± 0.0041 | **yes** | 0.062 | 0/5 |
-| radius all cameras | 5 | -0.0013 | ± 0.0019 | no | 0.188 | 1/5 |
+| radius 0 s | 10 | -0.0613 | ± 0.0101 | **yes** | 0.002 | 0/10 |
+| radius 10 s | 10 | -0.0506 | ± 0.0129 | **yes** | 0.002 | 0/10 |
+| radius 20 s | 10 | -0.0267 | ± 0.0089 | **yes** | 0.002 | 0/10 |
+| radius 30 s | 10 | -0.0134 | ± 0.0061 | **yes** | 0.002 | 0/10 |
+| radius 45 s | 10 | -0.0040 | ± 0.0019 | **yes** | 0.004 | 1/10 |
+| radius all cameras | 10 | -0.0001 | ± 0.0011 | no | 1.000 | 5/10 |
 
 ## E7: two-level (b) − centralized, per p_cross
 
 | Comparison (A − B) | n | Mean Δ F1 | 95% CI (t) | CI excludes 0 | Wilcoxon p | A better |
 |---|---|---|---|---|---|---|
-| p_cross 0.05 | 5 | -0.0039 | ± 0.0028 | **yes** | 0.062 | 0/5 |
-| p_cross 0.1 | 5 | -0.0043 | ± 0.0032 | **yes** | 0.062 | 0/5 |
-| p_cross 0.2 | 5 | -0.0077 | ± 0.0084 | no | 0.125 | 1/5 |
-| p_cross 0.3 | 5 | -0.0112 | ± 0.0042 | **yes** | 0.062 | 0/5 |
-| p_cross 0.4 | 5 | -0.0121 | ± 0.0057 | **yes** | 0.062 | 0/5 |
-| p_cross 0.5 | 5 | -0.0113 | ± 0.0041 | **yes** | 0.062 | 0/5 |
+| p_cross 0.05 | 10 | -0.0021 | ± 0.0009 | **yes** | 0.002 | 0/10 |
+| p_cross 0.1 | 10 | -0.0075 | ± 0.0018 | **yes** | 0.002 | 0/10 |
+| p_cross 0.2 | 10 | -0.0119 | ± 0.0029 | **yes** | 0.002 | 0/10 |
+| p_cross 0.3 | 10 | -0.0144 | ± 0.0025 | **yes** | 0.002 | 0/10 |
+| p_cross 0.4 | 10 | -0.0156 | ± 0.0016 | **yes** | 0.002 | 0/10 |
+| p_cross 0.5 | 10 | -0.0165 | ± 0.0024 | **yes** | 0.002 | 0/10 |
 
 ## AI City per scene (paired by scene, n = 10)
 

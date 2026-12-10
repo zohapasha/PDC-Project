@@ -97,7 +97,7 @@ def cameras_supported():
             values = group[group.method == method].throughput_ev_s
             cells += [f"{values.mean():,.0f} ± {_ci95(values):,.0f}", f"{values.mean() / rate:,.0f}"]
         lines.append(f"| {n_sites} | " + " | ".join(cells) + " |")
-    lines += ["", "CEN-MT (plan 6.2) is not implemented, so it has no row."]
+    lines += ["", "CEN-MT (plan 6.2) is measured in E16 (`revision_efficiency.md`), not in E4."]
     _write("revision_cameras_supported.md", "\n".join(lines) + "\n")
 
 
