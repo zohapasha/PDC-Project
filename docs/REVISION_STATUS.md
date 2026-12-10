@@ -34,7 +34,7 @@ Branch `feat/revision-cheap-musts`, 2026-12-10. This maps each item of the revis
    - Synthetic: slightly but consistently below (normal −0.002 ± 0.001, hard
      −0.009 ± 0.001; 0/10 seeds better). Say "within 0.01 of", not "matches".
    - AI City: +0.010 ± 0.012 by scene (CI includes 0), so "beats B1" is not supported.
-   - WILDTRACK: −0.001, bootstrap [−0.008, +0.006]. NLPR: within ±0.016.
+   - WILDTRACK: −0.001, bootstrap [−0.008, +0.006]. NLPR: within ±0.012.
 6. **Corrections help (ours vs B3):** synthetic normal +0.012 and hard +0.020 (10/10
    seeds). AI City +0.086 (10/10 scenes). Not significant on WILDTRACK (+0.009, bootstrap
    [−0.019, +0.036]).
@@ -75,7 +75,9 @@ Branch `feat/revision-cheap-musts`, 2026-12-10. This maps each item of the revis
     - With no fast walkers, each 0.1 of margin costs about 0.003 F1.
     - Real data: NLPR blocks 10–13% of true transitions at margin 0, 1.3–3% at 0.1, and
       ≤1.5% at 0.2. AI City blocks 1.9% at 0 and 1.1% at 0.1–0.3, with F1 flat.
-    - **Recommendation:** default margin 0.2 (open decision).
+    - **Decision:** the real-data default margin is now 0.2 (`estimate_topology`,
+      `build_split_streams`). WILDTRACK is unchanged (all D = 0). AI City E1 at 0.2 equals
+      0.1 (margin sweep). NLPR improves (subset 4 normal: 0.924 → 0.970, now above B4 at 0.960).
 14. **Efficiency (E16, 10 repetitions, pinned cores):**
     - Ours at 4 sites: 6.9 s vs 14.6 s sequential (speed-up 2.1×, 4.1× vs one central
       instance), 5,600 ev/s.

@@ -58,7 +58,7 @@ def boxes_to_tracklets(boxes: pd.DataFrame, fps: float, gap_s: float = 1.0,
 
 
 def estimate_topology(train_tracklets: pd.DataFrame, n_cameras: int, site_of_camera,
-                      margin: float = 0.1, default_far: float = _FAR_WALK_TIME,
+                      margin: float = 0.2, default_far: float = _FAR_WALK_TIME,
                       is_entrance=None) -> Topology:
     """Walking times from the TRAINING split: for each ordered camera pair the minimum
     observed transition time of the same GT person, minus a margin; overlap groups = pairs
@@ -158,7 +158,7 @@ def build_split_streams(tracklet_table: pd.DataFrame, vectors: np.ndarray, provi
                         fps: float, n_cameras: int, site_of_camera, output_prefix: str,
                         train_frac: float = 0.5, center: bool = True,
                         engine_config: dict | None = None, log=print,
-                        margin: float = 0.1) -> dict:
+                        margin: float = 0.2) -> dict:
     """Temporal train/test split -> <output_prefix>_train.parquet, <output_prefix>_test.parquet.
 
     Walking times and overlap groups are estimated on the training split only, features

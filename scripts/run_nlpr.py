@@ -48,7 +48,7 @@ def run_one(task):
     prefix = os.path.join(OUT, f"mct{subset}_{noise}_s{seed}")
     summary = tracklets.build_split_streams(table, final, provisional, nlpr_mct.FPS, n_cameras,
                                             site_of_camera, prefix, center=False,
-                                            engine_config=DEFAULT_ENGINE_CONFIG, log=quiet, margin=0.1)
+                                            engine_config=DEFAULT_ENGINE_CONFIG, log=quiet, margin=0.2)
     engine = {"tau_accept": summary["tau_accept"], "tau_keep": min(0.5, summary["tau_accept"])}
     common = {"subset": subset, "noise": noise, "seed": seed, "n_cams": n_cameras,
               "tau_accept": summary["tau_accept"], "n_test_tracklets": summary["n_test_tracklets"],

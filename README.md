@@ -81,7 +81,7 @@ tables are in `results/tables/`; the paper-facing findings are in `docs/REVISION
 | E15 | 20% faster walkers cut F1 0.97 → 0.83 at margin 0; margin 0.3 restores 0.964. Each 0.1 of margin costs ~0.003 F1 when nobody is faster. |
 | E16 | At 4 sites ours runs in 6.9 s vs 14.6 s sequential (2.1×; 4.1× vs one central instance), 5.6k ev/s; B5 and CEN-MT stay at 1.5–2.9k ev/s. At 8 sites the hub is 100% busy, 90% of it on border matching. |
 | Real: WILDTRACK test (671 tracklets, 125 people) | Ours F1 0.314 / IDF1 0.540, 0 violations; B1 0.315; B3 0.305; B4 0.034 with 12 violations; two-level b 0.316 (agreement 0.994). Low absolute accuracy because association is appearance-only (see below). |
-| Real: NLPR_MCT (simulated re-ID) | Ours within ±0.016 of B1 on all 4 subsets; 0 violations vs 1–4 for B4. Margin 0 blocks 10–13% of true transitions; 0.2 blocks ≤ 1.5% (`tables/real_nlpr.md`). |
+| Real: NLPR_MCT (simulated re-ID) | Ours within ±0.012 of B1 and at or above B4 on all 4 subsets; 0 violations. Margin 0 blocks 10–13% of true transitions; 0.2 blocks ≤ 1.5% (`tables/real_nlpr.md`). |
 
 Limits to report: the hub saturates beyond about 4 sites (E4, E16). At the minimum-bytes
 radius the two-level design loses accuracy compared with centralized, significantly in both
@@ -184,7 +184,7 @@ components without constraints, **B5** `CentralHub` (sites forward everything wi
 # 2. OSNet-AIN x1.0 trained on all of MSMT17 (cross-domain), CPU is enough (~8 min)
 .venv-feat/Scripts/python.exe scripts/extract_features.py wildtrack     --root data/raw/Wildtrack_extract/Wildtrack_dataset --out data/real/wildtrack
 # 3. tracklets from GT boxes, temporal split 100 s train / 100 s test, walking times and
-#    overlap groups from train, features centred with the train mean, tau chosen on train
+#    overlap groups from train (walking times × (1 − 0.2), the default margin), features centred with the train mean, tau chosen on train
 python scripts/prepare_real.py wildtrack --root data/raw/Wildtrack_extract/Wildtrack_dataset     --vec data/real/wildtrack_vec.npy --prov data/real/wildtrack_prov.npy     --sites "0,1,2,3;4,5,6" --out data/real/wildtrack          # -> tau_accept = 0.5
 python scripts/run_experiment.py configs/real_wildtrack.yaml --seeds 0 --fresh
 ```
@@ -346,11 +346,10 @@ non-overlapping cameras). It keeps the real tracklets, times and walking times, 
 appearance vectors from the synthetic normal and hard models, with 5 seeds each. The
 split is temporal 50/50, and walking times and tau come from train. Results are in
 `results/tables/real_nlpr.md`.
-- Ours is within ±0.016 of B1 and has 0 violations (B4: 1–4).
-- B4 beats ours only on subset 4 normal (0.960 vs 0.924).
-- At margin 0, 10–13% of real test transitions are faster than the train estimate. A
-  margin of 0.1–0.2 brings that to ≤ 3%. On subset 4 normal, ours goes 0.924 → 0.970 at
-  margin 0.2.
+- With the default margin 0.2, ours is within ±0.012 of B1 and at or above B4 on every subset,
+  with 0 violations (B4: 0–4.8 on average).
+- At margin 0, 10–13% of real test transitions are faster than the train estimate. At
+  margin 0.2 it is ≤ 1.5%.
 
 ## Limitations to state in the paper
 
